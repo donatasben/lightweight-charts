@@ -271,7 +271,10 @@ export class Series<T extends SeriesType> extends PriceDataSource implements IDe
 		// that's why we need to update crosshair as well
 		model.updateCrosshair();
 
-		this._paneView.update('options');
+		// the autoscale provider changes the scale, not the look: re-styling every bar for it cost more than the pan frame that asked
+		if (Object.keys(options).some((key: string) => key !== 'autoscaleInfoProvider')) {
+			this._paneView.update('options');
+		}
 	}
 
 	public setData(data: readonly SeriesPlotRow<T>[], updateInfo?: SeriesUpdateInfo): void {

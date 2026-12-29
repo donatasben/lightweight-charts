@@ -833,7 +833,7 @@ describe('DataLayer', () => {
 			dataLayer.setSeriesData(s1, [candlestickDataAt(1000 as UTCTimestamp, 1, 2, 0, 1), candlestickDataAt(2000 as UTCTimestamp, 1, 2, 0, 1)]);
 			dataLayer.setSeriesData(s2, [lineDataAt(1000 as UTCTimestamp, 1), lineDataAt(2000 as UTCTimestamp, 1), lineDataAt(3000 as UTCTimestamp, 1)]);
 			const res = dataLayer.setSeriesData(s2, [lineDataAt(2000 as UTCTimestamp, 5)]);
-			expect(ensureDefined(res.timeScale.points).map((p: InternalTimeScalePoint) => (p.time as unknown as { timestamp: number }).timestamp)).to.deep.equal([1000, 2000]);
+			expect(ensureDefined(res.timeScale.points).map((p: { time: unknown }) => (p.time as { timestamp: number }).timestamp)).to.deep.equal([1000, 2000]);
 			const rows = ensureDefined(res.series.get(s2)).data;
 			expect(rows.map((r: { index: number; value: number[] }) => [r.index, r.value[3]])).to.deep.equal([[1, 5]]);
 		});

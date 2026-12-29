@@ -4,6 +4,7 @@ import { TimePointIndex } from '../../model/time-data';
 import { LineStrokeItem, PaneRendererLine, PaneRendererLineData } from '../../renderers/line-renderer';
 
 import { LineHitTestPaneViewBase } from './line-hit-test-pane-view-base';
+import { reduceLineItems } from './reduce-items';
 
 export class SeriesLinePaneView extends LineHitTestPaneViewBase<'Line', LineStrokeItem, PaneRendererLine> {
 	protected readonly _renderer: PaneRendererLine = new PaneRendererLine();
@@ -13,6 +14,14 @@ export class SeriesLinePaneView extends LineHitTestPaneViewBase<'Line', LineStro
 			...this._createRawItemBase(time, price),
 			...colorer.barStyle(time),
 		};
+	}
+
+	protected override _reductionPixels(): number {
+		return this._series.options().pointMarkersVisible ? 0 : 2;
+	}
+
+	protected override _reduceItems(items: LineStrokeItem[], barsPerItem: number): LineStrokeItem[] {
+		return reduceLineItems(items, barsPerItem);
 	}
 
 	protected _prepareRendererData(): void {

@@ -9,6 +9,7 @@ import { HistogramItem, PaneRendererHistogram, PaneRendererHistogramData } from 
 import { hitTestSeriesRange } from '../../renderers/range-hit-test';
 
 import { LinePaneViewBase } from './line-pane-view-base';
+import { reduceHistogramItems } from './reduce-items';
 
 export class SeriesHistogramPaneView extends LinePaneViewBase<'Histogram', HistogramItem, PaneRendererHistogram> {
 	protected readonly _renderer: PaneRendererHistogram = new PaneRendererHistogram();
@@ -38,6 +39,14 @@ export class SeriesHistogramPaneView extends LinePaneViewBase<'Histogram', Histo
 			...this._createRawItemBase(time, price),
 			...colorer.barStyle(time),
 		};
+	}
+
+	protected override _reductionPixels(): number {
+		return 1;
+	}
+
+	protected override _reduceItems(items: HistogramItem[], barsPerItem: number): HistogramItem[] {
+		return reduceHistogramItems(items, barsPerItem);
 	}
 
 	protected _prepareRendererData(): void {

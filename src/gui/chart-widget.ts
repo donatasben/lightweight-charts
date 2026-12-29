@@ -55,6 +55,9 @@ export interface IChartWidgetBase {
 	setCursorStyle(style: string | null): void;
 }
 
+// 63% of the zoom is done after this time, all of it that the eye can see after ~4×
+const WHEEL_ZOOM_EASING_MS = 55;
+
 export class ChartWidget<HorzScaleItem> implements IDestroyable, IChartWidgetBase {
 	private readonly _options: ChartOptionsInternal<HorzScaleItem>;
 	private _paneWidgets: PaneWidget[] = [];
@@ -74,6 +77,12 @@ export class ChartWidget<HorzScaleItem> implements IDestroyable, IChartWidgetBas
 	private _dblClicked: Delegate<MouseEventParamsImplSupplier> = new Delegate();
 	private _crosshairMoved: Delegate<MouseEventParamsImplSupplier> = new Delegate();
 	private _onWheelBound: (event: WheelEvent) => void;
+	private _stopWheelZoomBound: () => void = this._stopWheelZoom.bind(this);
+	// what is left of the wheel zoom in flight, as a natural log of the bar spacing factor
+	private _wheelZoomLeft: number = 0;
+	private _wheelZoomX: Coordinate = 0 as Coordinate;
+	private _wheelZoomRafId: number = 0;
+	private _wheelZoomTime: number = 0;
 	private _observer: ResizeObserver | null = null;
 
 	private _container: HTMLElement;
@@ -156,6 +165,7 @@ export class ChartWidget<HorzScaleItem> implements IDestroyable, IChartWidgetBas
 
 	public destroy(): void {
 		this._setMouseWheelEventListener(false);
+		this._stopWheelZoom();
 		if (this._drawRafId !== 0) {
 			window.cancelAnimationFrame(this._drawRafId);
 		}
@@ -567,9 +577,11 @@ export class ChartWidget<HorzScaleItem> implements IDestroyable, IChartWidgetBas
 	private _setMouseWheelEventListener(add: boolean): void {
 		if (add) {
 			this._element.addEventListener('wheel', this._onWheelBound, { passive: false });
+			this._element.addEventListener('pointerdown', this._stopWheelZoomBound, { capture: true, passive: true });
 			return;
 		}
 		this._element.removeEventListener('wheel', this._onWheelBound);
+		this._element.removeEventListener('pointerdown', this._stopWheelZoomBound, { capture: true });
 	}
 
 	private _determineWheelSpeedAdjustment(event: WheelEvent): number {
@@ -611,13 +623,39 @@ export class ChartWidget<HorzScaleItem> implements IDestroyable, IChartWidgetBas
 
 		if (deltaY !== 0 && this._options['handleScale'].mouseWheel) {
 			const zoomScale = Math.sign(deltaY) * Math.min(1, Math.abs(deltaY));
-			const scrollPosition = event.clientX - this._element.getBoundingClientRect().left;
-			this.model().zoomTime(scrollPosition as Coordinate, zoomScale);
+			this._wheelZoomX = event.clientX - this._element.getBoundingClientRect().left as Coordinate;
+			this._wheelZoomLeft += Math.log(1 + zoomScale / 10);
+			if (this._wheelZoomRafId === 0) {
+				// the first step (one 60Hz frame's worth) is taken now, so it is in the very next frame
+				const now = performance.now();
+				this._wheelZoomTime = now - 1000 / 60;
+				this._wheelZoomStep(now);
+			}
 		}
 
 		if (deltaX !== 0 && this._options['handleScroll'].mouseWheel) {
 			this.model().scrollChart(deltaX * -80 as Coordinate); // 80 is a made up coefficient, and minus is for the "natural" scroll
 		}
+	}
+
+	/**
+	 * Glide to the zoom the wheel asked for: every frame takes the same share (per ms) of what is left.
+	 * The steps multiply up to exactly the zoom an instant jump would give.
+	 */
+	private _wheelZoomStep(time: number): void {
+		const share = 1 - Math.exp(-Math.max(0, time - this._wheelZoomTime) / WHEEL_ZOOM_EASING_MS);
+		this._wheelZoomTime = Math.max(time, this._wheelZoomTime);
+		const step = Math.abs(this._wheelZoomLeft) < 0.0005 ? this._wheelZoomLeft : this._wheelZoomLeft * share;
+		this._wheelZoomLeft -= step;
+		// zoom first: its draw is then queued ahead of the next step. The other way round every second frame draws nothing
+		this.model().zoomTime(this._wheelZoomX, (Math.exp(step) - 1) * 10);
+		this._wheelZoomRafId = this._wheelZoomLeft === 0 ? 0 : window.requestAnimationFrame((frameTime: number) => this._wheelZoomStep(frameTime));
+	}
+
+	private _stopWheelZoom(): void {
+		window.cancelAnimationFrame(this._wheelZoomRafId);
+		this._wheelZoomRafId = 0;
+		this._wheelZoomLeft = 0;
 	}
 
 	private _drawImpl(invalidateMask: InvalidateMask, time: number): void {

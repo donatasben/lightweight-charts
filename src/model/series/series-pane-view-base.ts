@@ -20,6 +20,9 @@ export abstract class SeriesPaneViewBase<TSeriesType extends SeriesType, ItemTyp
 	protected readonly abstract _renderer: TRenderer;
 	private readonly _extendedVisibleRange: boolean;
 	private _lastConflationKey: number = -1;
+	// every bar; _items is what gets drawn: the same array, or fewer items while several bars share a pixel
+	private _fullItems: ItemType[] = [];
+	private _reduction: number = 1;
 
 	public constructor(series: ISeries<TSeriesType>, model: IChartModelBase, extendedVisibleRange: boolean) {
 		this._series = series;
@@ -91,6 +94,11 @@ export abstract class SeriesPaneViewBase<TSeriesType extends SeriesType, ItemTyp
 			this._lastConflationKey = currentConflationKey;
 		}
 
+		const itemsChanged = this._dataInvalidated || this._optionsInvalidated;
+		if (itemsChanged) {
+			this._items = this._fullItems;
+		}
+
 		if (this._dataInvalidated) {
 			this._fillRawPoints();
 			this._dataInvalidated = false;
@@ -101,10 +109,40 @@ export abstract class SeriesPaneViewBase<TSeriesType extends SeriesType, ItemTyp
 			this._optionsInvalidated = false;
 		}
 
+		const reduction = conflationEnabled ? 1 : this._reductionFactor();
+		if (itemsChanged || reduction !== this._reduction) {
+			if (itemsChanged) {
+				this._fullItems = this._items;
+			}
+			this._items = reduction === 1 ? this._fullItems : this._reduceItems(this._fullItems, reduction);
+			this._reduction = reduction;
+			this._invalidated = true;
+		}
+
 		if (this._invalidated) {
 			this._makeValidImpl();
 			this._invalidated = false;
 		}
+	}
+
+	/**
+	 * Width in device pixels that one drawn item may cover when zoomed out. 0 = always draw every bar.
+	 */
+	protected _reductionPixels(): number {
+		return 0;
+	}
+
+	/**
+	 * Join the bars of each group of `barsPerItem` time points (grouped by index, so panning never regroups them).
+	 */
+	protected _reduceItems(items: ItemType[], barsPerItem: number): ItemType[] {
+		return items;
+	}
+
+	private _reductionFactor(): number {
+		const barsPerItem = this._reductionPixels() / (this._model.timeScale().barSpacing() * (window.devicePixelRatio || 1));
+		// powers of 2: a zoom regroups the bars only a few times on its way
+		return barsPerItem < 2 ? 1 : Math.pow(2, Math.floor(Math.log2(barsPerItem)));
 	}
 
 	private _makeValidImpl(): void {

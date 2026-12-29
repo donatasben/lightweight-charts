@@ -7,6 +7,7 @@ import {
 } from '../../renderers/candlesticks-renderer';
 
 import { BarsPaneViewBase } from './bars-pane-view-base';
+import { reduceCandlestickItems } from './reduce-items';
 
 export class SeriesCandlesticksPaneView extends BarsPaneViewBase<'Candlestick', CandlestickItem, PaneRendererCandlesticks> {
 	protected readonly _renderer: PaneRendererCandlesticks = new PaneRendererCandlesticks();
@@ -16,6 +17,14 @@ export class SeriesCandlesticksPaneView extends BarsPaneViewBase<'Candlestick', 
 			...this._createDefaultItem(time, bar, colorer),
 			...colorer.barStyle(time),
 		};
+	}
+
+	protected override _reductionPixels(): number {
+		return 1;
+	}
+
+	protected override _reduceItems(items: CandlestickItem[], barsPerItem: number): CandlestickItem[] {
+		return reduceCandlestickItems(items, barsPerItem);
 	}
 
 	protected _prepareRendererData(): void {
