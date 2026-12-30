@@ -18,7 +18,9 @@ import {
 	TimeScaleInvalidation,
 	TimeScaleInvalidationType,
 } from '../model/invalidate-mask';
+import { Pane } from '../model/pane';
 import { Point } from '../model/point';
+import { PriceScale } from '../model/price-scale';
 import { Series } from '../model/series';
 import { SeriesPlotRow } from '../model/series-data';
 import { SeriesType } from '../model/series-options';
@@ -55,8 +57,8 @@ export interface IChartWidgetBase {
 	setCursorStyle(style: string | null): void;
 }
 
-// 63% of the zoom is done after this time, all of it that the eye can see after ~4×
-const WHEEL_ZOOM_EASING_MS = 40;
+// 63% of a wheel zoom or pan is done after this time, all of it that the eye can see after ~4×
+const WHEEL_EASING_MS = 40;
 
 export class ChartWidget<HorzScaleItem> implements IDestroyable, IChartWidgetBase {
 	private readonly _options: ChartOptionsInternal<HorzScaleItem>;
@@ -77,12 +79,16 @@ export class ChartWidget<HorzScaleItem> implements IDestroyable, IChartWidgetBas
 	private _dblClicked: Delegate<MouseEventParamsImplSupplier> = new Delegate();
 	private _crosshairMoved: Delegate<MouseEventParamsImplSupplier> = new Delegate();
 	private _onWheelBound: (event: WheelEvent) => void;
-	private _stopWheelZoomBound: () => void = this._stopWheelZoom.bind(this);
+	private _stopWheelGlideBound: () => void = this._stopWheelGlide.bind(this);
 	// what is left of the wheel zoom in flight, as a natural log of the bar spacing factor
 	private _wheelZoomLeft: number = 0;
 	private _wheelZoomX: Coordinate = 0 as Coordinate;
-	private _wheelZoomRafId: number = 0;
-	private _wheelZoomTime: number = 0;
+	// what is left of the wheel pan in flight, px
+	private _wheelPanLeft: number = 0;
+	private _wheelGlideRafId: number = 0;
+	private _wheelGlideTime: number = 0;
+	// a price scale was still on its way to its new range in the last frame
+	private _wasGliding: boolean = false;
 	private _observer: ResizeObserver | null = null;
 
 	private _container: HTMLElement;
@@ -165,7 +171,7 @@ export class ChartWidget<HorzScaleItem> implements IDestroyable, IChartWidgetBas
 
 	public destroy(): void {
 		this._setMouseWheelEventListener(false);
-		this._stopWheelZoom();
+		this._stopWheelGlide();
 		if (this._drawRafId !== 0) {
 			window.cancelAnimationFrame(this._drawRafId);
 		}
@@ -294,8 +300,10 @@ export class ChartWidget<HorzScaleItem> implements IDestroyable, IChartWidgetBas
 
 	public takeScreenshot(addTopLayer: boolean = false): HTMLCanvasElement {
 		if (this._invalidateMask !== null) {
-			this._drawImpl(this._invalidateMask, performance.now());
+			// cleared first: a price scale on its way asks for its next frame while this one is drawn
+			const mask = this._invalidateMask;
 			this._invalidateMask = null;
+			this._drawImpl(mask, performance.now());
 		}
 
 		const screeshotBitmapSize = this._traverseLayout(null);
@@ -577,11 +585,11 @@ export class ChartWidget<HorzScaleItem> implements IDestroyable, IChartWidgetBas
 	private _setMouseWheelEventListener(add: boolean): void {
 		if (add) {
 			this._element.addEventListener('wheel', this._onWheelBound, { passive: false });
-			this._element.addEventListener('pointerdown', this._stopWheelZoomBound, { capture: true, passive: true });
+			this._element.addEventListener('pointerdown', this._stopWheelGlideBound, { capture: true, passive: true });
 			return;
 		}
 		this._element.removeEventListener('wheel', this._onWheelBound);
-		this._element.removeEventListener('pointerdown', this._stopWheelZoomBound, { capture: true });
+		this._element.removeEventListener('pointerdown', this._stopWheelGlideBound, { capture: true });
 	}
 
 	private _determineWheelSpeedAdjustment(event: WheelEvent): number {
@@ -625,37 +633,47 @@ export class ChartWidget<HorzScaleItem> implements IDestroyable, IChartWidgetBas
 			const zoomScale = Math.sign(deltaY) * Math.min(1, Math.abs(deltaY));
 			this._wheelZoomX = event.clientX - this._element.getBoundingClientRect().left as Coordinate;
 			this._wheelZoomLeft += Math.log(1 + zoomScale / 10);
-			if (this._wheelZoomRafId === 0) {
-				// the first step (one 60Hz frame's worth) is taken now, so it is in the very next frame
-				const now = performance.now();
-				this._wheelZoomTime = now - 1000 / 60;
-				this._wheelZoomStep(now);
-			}
 		}
 
 		if (deltaX !== 0 && this._options['handleScroll'].mouseWheel) {
-			this.model().scrollChart(deltaX * -80 as Coordinate); // 80 is a made up coefficient, and minus is for the "natural" scroll
+			this._wheelPanLeft += deltaX * -80; // 80 is a made up coefficient, and minus is for the "natural" scroll
+		}
+
+		if (this._wheelGlideRafId === 0) {
+			// the first step (one 60Hz frame's worth) is taken now, so it is in the very next frame
+			const now = performance.now();
+			this._wheelGlideTime = now - 1000 / 60;
+			this._wheelGlideStep(now);
 		}
 	}
 
 	/**
-	 * Glide to the zoom the wheel asked for: every frame takes the same share (per ms) of what is left.
-	 * The steps multiply up to exactly the zoom an instant jump would give.
+	 * Glide to the zoom and the pan the wheel asked for: every frame takes the same share (per ms) of what is left.
+	 * The steps add up to exactly the zoom and the pan an instant jump would give.
 	 */
-	private _wheelZoomStep(time: number): void {
-		const share = 1 - Math.exp(-Math.max(0, time - this._wheelZoomTime) / WHEEL_ZOOM_EASING_MS);
-		this._wheelZoomTime = Math.max(time, this._wheelZoomTime);
-		const step = Math.abs(this._wheelZoomLeft) < 0.0005 ? this._wheelZoomLeft : this._wheelZoomLeft * share;
-		this._wheelZoomLeft -= step;
-		// zoom first: its draw is then queued ahead of the next step. The other way round every second frame draws nothing
-		this.model().zoomTime(this._wheelZoomX, (Math.exp(step) - 1) * 10);
-		this._wheelZoomRafId = this._wheelZoomLeft === 0 ? 0 : window.requestAnimationFrame((frameTime: number) => this._wheelZoomStep(frameTime));
+	private _wheelGlideStep(time: number): void {
+		const share = 1 - Math.exp(-Math.max(0, time - this._wheelGlideTime) / WHEEL_EASING_MS);
+		this._wheelGlideTime = Math.max(time, this._wheelGlideTime);
+		const zoomStep = Math.abs(this._wheelZoomLeft) < 0.0005 ? this._wheelZoomLeft : this._wheelZoomLeft * share;
+		const panStep = Math.abs(this._wheelPanLeft) < 0.25 ? this._wheelPanLeft : this._wheelPanLeft * share;
+		this._wheelZoomLeft -= zoomStep;
+		this._wheelPanLeft -= panStep;
+		// move first: its draw is then queued ahead of the next step. The other way round every second frame draws nothing
+		if (zoomStep !== 0) {
+			this.model().zoomTime(this._wheelZoomX, (Math.exp(zoomStep) - 1) * 10);
+		}
+		if (panStep !== 0) {
+			this.model().scrollChart(panStep as Coordinate);
+		}
+		const isDone = this._wheelZoomLeft === 0 && this._wheelPanLeft === 0;
+		this._wheelGlideRafId = isDone ? 0 : window.requestAnimationFrame((frameTime: number) => this._wheelGlideStep(frameTime));
 	}
 
-	private _stopWheelZoom(): void {
-		window.cancelAnimationFrame(this._wheelZoomRafId);
-		this._wheelZoomRafId = 0;
+	private _stopWheelGlide(): void {
+		window.cancelAnimationFrame(this._wheelGlideRafId);
+		this._wheelGlideRafId = 0;
 		this._wheelZoomLeft = 0;
+		this._wheelPanLeft = 0;
 	}
 
 	private _drawImpl(invalidateMask: InvalidateMask, time: number): void {
@@ -696,7 +714,23 @@ export class ChartWidget<HorzScaleItem> implements IDestroyable, IChartWidgetBas
 			}
 		}
 
+		if (invalidationType < InvalidationLevel.Light) {
+			this.paint(invalidateMask);
+			return;
+		}
+		const priceScales = this._model.panes().flatMap((pane: Pane) => [...pane.priceScales()]);
+		const canGlide = this._options.priceScaleGlide;
+		priceScales.forEach((priceScale: PriceScale) => canGlide ? priceScale.startGlideFrame(time) : priceScale.skipGlide());
 		this.paint(invalidateMask);
+		// every scale has to end its frame, so no some() on the scales themselves
+		const isGliding = priceScales.map((priceScale: PriceScale) => priceScale.endGlideFrame()).includes(true);
+		if (isGliding || this._wasGliding) {
+			this._model.updateCrosshair(); // it stands still on the screen, so its price moves
+		}
+		if (isGliding) {
+			this._model.lightUpdate();
+		}
+		this._wasGliding = isGliding;
 	}
 
 	private _applyTimeScaleInvalidations(invalidateMask: InvalidateMask, time: number): void {

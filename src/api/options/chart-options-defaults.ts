@@ -12,6 +12,7 @@ export function chartOptionsDefaults<HorzScaleItem>(): ChartOptionsInternal<Horz
 	return {
 		addDefaultPane: true,
 		hoveredSeriesOnTop: true,
+		priceScaleGlide: false,
 		width: 0,
 		height: 0,
 		autoSize: false,

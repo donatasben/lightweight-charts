@@ -297,6 +297,17 @@ export class Pane implements IDestroyable, IPrimitiveHitTestSource {
 		});
 	}
 
+	public priceScales(): Set<PriceScale> {
+		const priceScales = new Set([this._leftPriceScale, this._rightPriceScale]);
+		for (const source of this._dataSources) {
+			const priceScale = source.priceScale();
+			if (priceScale !== null) {
+				priceScales.add(priceScale);
+			}
+		}
+		return priceScales;
+	}
+
 	public defaultPriceScale(): PriceScale {
 		const [primaryPriceScale, secondaryPriceScale] = this._defaultPriceScalePair();
 		let priceScale: PriceScale | null = null;

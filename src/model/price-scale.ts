@@ -221,6 +221,9 @@ interface RangeCache {
 // actually price should be BarPrice
 type PriceTransformer = (price: BarPrice, baseValue: number) => number;
 
+// 63% of a price scale glide is done after this time, all of it that the eye can see after ~4×
+const PRICE_GLIDE_EASING_MS = 40;
+
 const percentageFormatter = new PercentageFormatter();
 const defaultPriceFormatter = new PriceFormatter(100, 1);
 
@@ -252,6 +255,15 @@ export class PriceScale {
 	private _invalidatedForRange: RangeCache = { isValid: false, visibleBars: null };
 
 	private _isCustomPriceRange: boolean = false;
+
+	// The range the auto scale wants while the drawn one is still on its way there
+	private _glideTarget: PriceRangeImpl | null = null;
+	// Time of the last glide step, null = at rest
+	private _glideTime: number | null = null;
+	// Set while a frame is drawn: the drawn range moves once per frame, never on a read between frames
+	private _glideFrameTime: number | null = null;
+	// False until a frame has drawn a real range: a first picture or a new view jumps to its place
+	private _canGlide: boolean = false;
 
 	private _marginAbove: number = 0;
 	private _marginBelow: number = 0;
@@ -371,6 +383,7 @@ export class PriceScale {
 			if (newMode.mode === PriceScaleMode.Percentage || newMode.mode === PriceScaleMode.IndexedTo100) {
 				this._options.autoScale = true;
 			}
+			this.skipGlide();
 			// TODO: Remove after making rebuildTickMarks lazy
 			this._invalidatedForRange.isValid = false;
 		}
@@ -453,6 +466,7 @@ export class PriceScale {
 
 	public setPriceRange(newPriceRange: PriceRangeImpl | null, isForceSetValue?: boolean): void {
 		const oldPriceRange = this._priceRange;
+		this._glideTarget = null;
 
 		if (!isForceSetValue &&
 			!(oldPriceRange === null && newPriceRange !== null) &&
@@ -462,6 +476,27 @@ export class PriceScale {
 
 		this._marksCache = null;
 		this._priceRange = newPriceRange;
+	}
+
+	/** The next frame draws the auto scale at its final range, with no glide. */
+	public skipGlide(): void {
+		this._canGlide = false;
+	}
+
+	public startGlideFrame(time: number): void {
+		// the recalculation in this frame sets it again if there is still a way to go
+		this._glideTarget = null;
+		this._glideFrameTime = time;
+	}
+
+	/** @returns `true` if the drawn range is still on its way and needs another frame */
+	public endGlideFrame(): boolean {
+		this._glideFrameTime = null;
+		if (this._glideTarget !== null) {
+			return true;
+		}
+		this._glideTime = null;
+		return false;
 	}
 
 	public setCustomPriceRange(newPriceRange: PriceRangeImpl | null): void {
@@ -1068,6 +1103,8 @@ export class PriceScale {
 				const rawRange = convertPriceRangeFromLog(priceRange, this._logFormula);
 				const newLogFormula = logFormulaForPriceRange(rawRange);
 				if (!logFormulasAreSame(newLogFormula, this._logFormula)) {
+					// the drawn range is in the old formula's units
+					this.skipGlide();
 					const rawSnapshot = this._priceRangeSnapshot !== null ? convertPriceRangeFromLog(this._priceRangeSnapshot, this._logFormula) : null;
 					this._logFormula = newLogFormula;
 					priceRange = convertPriceRangeToLog(rawRange, newLogFormula);
@@ -1077,13 +1114,44 @@ export class PriceScale {
 				}
 			}
 
-			this.setPriceRange(priceRange);
+			this._setAutoPriceRange(ensureNotNull(priceRange));
 		} else {
 			// reset empty to default
 			if (this._priceRange === null) {
 				this.setPriceRange(new PriceRangeImpl(-0.5, 0.5));
 				this._logFormula = logFormulaForPriceRange(null);
 			}
+		}
+	}
+
+	private _setAutoPriceRange(target: PriceRangeImpl): void {
+		const drawn = this._priceRange;
+		const time = this._glideFrameTime;
+		if (!this._canGlide || !this.isAutoScale() || drawn === null || drawn.isEmpty()) {
+			this.setPriceRange(target);
+			this._canGlide = time !== null;
+			return;
+		}
+		if (time === null) {
+			this._glideTarget = target;
+			return;
+		}
+
+		const elapsed = this._glideTime === null ? 1000 / 60 : Math.max(0, time - this._glideTime);
+		const left = Math.exp(-elapsed / PRICE_GLIDE_EASING_MS);
+		const next = new PriceRangeImpl(
+			target.minValue() + (drawn.minValue() - target.minValue()) * left,
+			target.maxValue() + (drawn.maxValue() - target.maxValue()) * left
+		);
+		const halfPixel = target.length() / Math.max(1, this.internalHeight()) / 2;
+		const distance = Math.max(Math.abs(next.minValue() - target.minValue()), Math.abs(next.maxValue() - target.maxValue()));
+		// one step per frame: another recalculation in the same frame takes no time
+		this._glideTime = time;
+		if (distance > halfPixel) {
+			this.setPriceRange(next);
+			this._glideTarget = target;
+		} else {
+			this.setPriceRange(target);
 		}
 	}
 

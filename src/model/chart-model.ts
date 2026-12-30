@@ -379,6 +379,14 @@ export interface ChartOptionsBase {
 	 * @defaultValue `true`
 	 */
 	hoveredSeriesOnTop: boolean;
+
+	/**
+	 * Whether an auto scaled price scale glides to a new range over a few frames instead of jumping there.
+	 * Setting `autoScale` through the price scale API draws the next frame without a glide.
+	 *
+	 * @defaultValue `false`
+	 */
+	priceScaleGlide: boolean;
 }
 
 /**
@@ -623,6 +631,10 @@ export class ChartModel<HorzScaleItem> implements IDestroyable, IChartModelBase 
 				throw new Error(`Trying to apply price scale options with incorrect pane index: ${paneIndex}`);
 			}
 			return;
+		}
+
+		if (options.autoScale !== undefined) {
+			this._panes.forEach((p: Pane) => p.priceScales().forEach((priceScale: PriceScale) => priceScale.skipGlide()));
 		}
 
 		// eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
