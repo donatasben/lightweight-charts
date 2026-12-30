@@ -56,7 +56,7 @@ export interface IChartWidgetBase {
 }
 
 // 63% of the zoom is done after this time, all of it that the eye can see after ~4×
-const WHEEL_ZOOM_EASING_MS = 55;
+const WHEEL_ZOOM_EASING_MS = 40;
 
 export class ChartWidget<HorzScaleItem> implements IDestroyable, IChartWidgetBase {
 	private readonly _options: ChartOptionsInternal<HorzScaleItem>;
