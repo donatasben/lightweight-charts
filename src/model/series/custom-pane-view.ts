@@ -158,6 +158,10 @@ export class SeriesCustomPaneView extends SeriesPaneViewBase<
 		};
 	}
 
+	protected override _needsAllItems(): boolean {
+		return true;
+	}
+
 	protected _fillRawPoints(): void {
 		const colorer = this._series.barColorer();
 		this._items = this._series

@@ -1,8 +1,8 @@
-import { lowerBound, upperBound } from '../helpers/algorithms';
 import { ensureNotNull } from '../helpers/assertions';
 import { Nominal } from '../helpers/nominal';
 
 import { PlotRow, PlotRowValueIndex } from '../model/plot-data';
+import { ObjectPlotRows, PlotRowsSource } from '../model/plot-rows';
 import { TimePointIndex } from '../model/time-data';
 
 /**
@@ -38,14 +38,12 @@ const CHUNK_SIZE = 30;
  * each plot row consists of key (index in timescale) and plot value map
  */
 export class PlotList<PlotRowType extends PlotRow = PlotRow> {
-	private _items: readonly PlotRowType[] = [];
+	private _items: PlotRowsSource<PlotRowType> = new ObjectPlotRows<PlotRowType>([]);
 	private _minMaxCache: Map<PlotRowValueIndex, Map<number, MinMax | null>> = new Map();
-	private _rowSearchCache: Map<TimePointIndex, Map<MismatchDirection, PlotRowType>> = new Map();
-	private _indices: readonly TimePointIndex[] = [];
 
 	// @returns Last row
 	public last(): PlotRowType | null {
-		return this.size() > 0 ? this._items[this._items.length - 1] : null;
+		return this.size() > 0 ? this._items.rowAt(this._items.length - 1) : null;
 	}
 
 	public firstIndex(): TimePointIndex | null {
@@ -78,14 +76,25 @@ export class PlotList<PlotRowType extends PlotRow = PlotRow> {
 			return null;
 		}
 
-		return {
-			...this._valueAt(pos),
-			index: this._indexAt(pos),
-		};
+		return this._items.rowAt(pos);
 	}
 
+	/**
+	 * Every row as an object. Slow and big for packed rows: read `source()` where a few rows are enough.
+	 */
 	public rows(): readonly PlotRowType[] {
+		return this._items.toArray();
+	}
+
+	public source(): PlotRowsSource<PlotRowType> {
 		return this._items;
+	}
+
+	/**
+	 * Positions of the rows between two time points, plus the nearest row on each side (a line runs on to it).
+	 */
+	public positionsAround(from: TimePointIndex, to: TimePointIndex): [number, number] {
+		return [Math.max(0, this._lowerbound(from) - 1), Math.min(this.size(), this._upperbound(to) + 1)];
 	}
 
 	public minMaxOnRangeCached(start: TimePointIndex, end: TimePointIndex, plots: readonly PlotRowValueIndex[]): MinMax | null {
@@ -106,24 +115,22 @@ export class PlotList<PlotRowType extends PlotRow = PlotRow> {
 		return result;
 	}
 
-	public setData(plotRows: readonly PlotRowType[]): void {
-		this._rowSearchCache.clear();
+	public setData(plotRows: readonly PlotRowType[] | PlotRowsSource<PlotRowType>): void {
 		this._minMaxCache.clear();
-		this._items = plotRows;
-		this._indices = plotRows.map((plotRow: PlotRowType) => plotRow.index);
+		this._items = Array.isArray(plotRows) ? new ObjectPlotRows<PlotRowType>(plotRows as readonly PlotRowType[]) : plotRows as PlotRowsSource<PlotRowType>;
 	}
 
 	// TimePointIndex values for fulfilled data points
 	public indices(): readonly TimePointIndex[] {
-		return this._indices;
+		const result: TimePointIndex[] = [];
+		for (let position = 0; position < this.size(); position++) {
+			result.push(this._items.indexAt(position));
+		}
+		return result;
 	}
 
 	private _indexAt(offset: PlotRowIndex): TimePointIndex {
-		return this._items[offset].index;
-	}
-
-	private _valueAt(offset: PlotRowIndex): PlotRowType {
-		return this._items[offset];
+		return this._items.indexAt(offset);
 	}
 
 	private _search(index: TimePointIndex, searchMode: MismatchDirection): PlotRowIndex | null {
@@ -159,7 +166,7 @@ export class PlotList<PlotRowType extends PlotRow = PlotRow> {
 
 	private _bsearch(index: TimePointIndex): PlotRowIndex | null {
 		const start = this._lowerbound(index);
-		if (start !== this._items.length && !(index < this._items[start as PlotRowIndex].index)) {
+		if (start !== this._items.length && !(index < this._items.indexAt(start))) {
 			return start as PlotRowIndex;
 		}
 
@@ -167,28 +174,29 @@ export class PlotList<PlotRowType extends PlotRow = PlotRow> {
 	}
 
 	private _lowerbound(index: TimePointIndex): number {
-		return lowerBound(
-			this._items,
-			index,
-			(a: PlotRowType, b: TimePointIndex) => a.index < b
-		);
+		let from = 0;
+		let to = this._items.length;
+		while (from < to) {
+			const middle = (from + to) >> 1;
+			if (this._items.indexAt(middle) < index) {
+				from = middle + 1;
+			} else {
+				to = middle;
+			}
+		}
+		return from;
 	}
 
 	private _upperbound(index: TimePointIndex): number {
-		return upperBound(
-			this._items,
-			index,
-			(a: PlotRowType, b: TimePointIndex) => a.index > b
-		);
+		// the indexes are whole numbers
+		return this._lowerbound((index + 1) as TimePointIndex);
 	}
 
 	private _plotMinMax(startIndex: PlotRowIndex, endIndexExclusive: PlotRowIndex, plotIndex: PlotRowValueIndex): MinMax | null {
 		let result: MinMax | null = null;
 
 		for (let i = startIndex; i < endIndexExclusive; i++) {
-			const values = this._items[i].value;
-
-			const v = values[plotIndex];
+			const v = this._items.valueAt(i, plotIndex);
 			if (Number.isNaN(v)) {
 				continue;
 			}

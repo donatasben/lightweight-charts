@@ -22,5 +22,6 @@
 /packages/lwc-toolkit
 /packages/lwc-plugin-*
 
+/bench
 /debug
 /tests/fixtures

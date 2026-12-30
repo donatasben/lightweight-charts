@@ -34,6 +34,7 @@ import { ISeriesPrimitiveBase } from './iseries-primitive';
 import { Pane } from './pane';
 import { PlotRowValueIndex } from './plot-data';
 import { MismatchDirection } from './plot-list';
+import { PlotRowsSource } from './plot-rows';
 import { PriceDataSource } from './price-data-source';
 import { PriceLineOptions } from './price-line-options';
 import { PriceRangeImpl } from './price-range-impl';
@@ -277,7 +278,7 @@ export class Series<T extends SeriesType> extends PriceDataSource implements IDe
 		}
 	}
 
-	public setData(data: readonly SeriesPlotRow<T>[], updateInfo?: SeriesUpdateInfo): void {
+	public setData(data: PlotRowsSource<SeriesPlotRow<T>>, updateInfo?: SeriesUpdateInfo): void {
 		this._data.setData(data);
 
 		this._conflationByFactorCache.clear();

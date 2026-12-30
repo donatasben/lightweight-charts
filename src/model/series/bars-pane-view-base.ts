@@ -61,7 +61,20 @@ export abstract class BarsPaneViewBase<TSeriesType extends 'Bar' | 'Candlestick'
 
 	protected _fillRawPoints(): void {
 		const colorer = this._series.barColorer();
+		const rows = this._series.conflatedBars().source();
+		const [from, to] = this._positionsToFill();
+		const items: ItemType[] = [];
+		for (let position = from; position < to; position++) {
+			const row = rows.rowAt(position);
+			items.push(this._createRawItem(row.index, row, colorer));
+		}
+		this._items = this._reduceItems(items, this._barsPerItem());
+	}
 
-		this._items = this._series.conflatedBars().rows().map((row: SeriesPlotRow<TSeriesType>) => this._createRawItem(row.index, row, colorer));
+	/**
+	 * Join the bars of each group of `barsPerItem` time points (grouped by index, so panning never regroups them).
+	 */
+	protected _reduceItems(items: ItemType[], barsPerItem: number): ItemType[] {
+		return items;
 	}
 }

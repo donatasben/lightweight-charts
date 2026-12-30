@@ -8,7 +8,7 @@ import { clone, merge } from '../helpers/strict-type-checks';
 import { BarPrice } from '../model/bar';
 import { Coordinate } from '../model/coordinate';
 import { CustomPriceLine } from '../model/custom-price-line';
-import { DataUpdatesConsumer, SeriesDataItemTypeMap, WhitespaceData } from '../model/data-consumer';
+import { DataUpdatesConsumer, PackedSeriesData, SeriesDataItemTypeMap, WhitespaceData } from '../model/data-consumer';
 import { checkItemsAreOrdered, checkPriceLineOptions, checkSeriesValuesType } from '../model/data-validators';
 import { IHorzScaleBehavior } from '../model/ihorz-scale-behavior';
 import { LastValueDataResult } from '../model/iseries';
@@ -152,6 +152,11 @@ export class SeriesApi<
 		checkSeriesValuesType(this._series.seriesType(), data);
 
 		this._dataUpdatesConsumer.applyNewData(this._series, data);
+		this._onDataChanged('full');
+	}
+
+	public setPackedData(data: PackedSeriesData): void {
+		this._dataUpdatesConsumer.applyPackedData(this._series, data);
 		this._onDataChanged('full');
 	}
 

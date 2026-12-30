@@ -1,27 +1,34 @@
 import { BarPrice } from '../../model/bar';
 import { ISeriesBarColorer } from '../../model/series-bar-colorer';
+import { SeriesPlotRow } from '../../model/series-data';
 import { TimePointIndex } from '../../model/time-data';
 import { LineStrokeItem, PaneRendererLine, PaneRendererLineData } from '../../renderers/line-renderer';
 
 import { LineHitTestPaneViewBase } from './line-hit-test-pane-view-base';
-import { reduceLineItems } from './reduce-items';
+import { createLineItems } from './reduce-items';
 
 export class SeriesLinePaneView extends LineHitTestPaneViewBase<'Line', LineStrokeItem, PaneRendererLine> {
 	protected readonly _renderer: PaneRendererLine = new PaneRendererLine();
 
-	protected _createRawItem(time: TimePointIndex, price: BarPrice, colorer: ISeriesBarColorer<'Line'>): LineStrokeItem {
+	protected _createRawItem(time: TimePointIndex, price: BarPrice, colorer: ISeriesBarColorer<'Line'>, row: SeriesPlotRow<'Line'>): LineStrokeItem {
 		return {
 			...this._createRawItemBase(time, price),
-			...colorer.barStyle(time),
+			...colorer.barStyle(time, { value: row }),
 		};
+	}
+
+	protected override _fillRawPoints(): void {
+		if (this._model.timeScale().options().enableConflation) {
+			super._fillRawPoints();
+			return;
+		}
+
+		const [from, to] = this._positionsToFill();
+		this._items = createLineItems(this._series.bars().source(), from, to, this._barsPerItem(), this._series.options().color);
 	}
 
 	protected override _reductionPixels(): number {
 		return this._series.options().pointMarkersVisible ? 0 : 2;
-	}
-
-	protected override _reduceItems(items: LineStrokeItem[], barsPerItem: number): LineStrokeItem[] {
-		return reduceLineItems(items, barsPerItem);
 	}
 
 	protected _prepareRendererData(): void {

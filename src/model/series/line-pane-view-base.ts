@@ -28,7 +28,7 @@ export abstract class LinePaneViewBase<
 		priceScale.pointsArrayToCoordinates(this._items, firstValue, undefinedIfNull(this._itemsVisibleRange));
 	}
 
-	protected abstract _createRawItem(time: TimePointIndex, price: BarPrice, colorer: ISeriesBarColorer<TSeriesType>): ItemType;
+	protected abstract _createRawItem(time: TimePointIndex, price: BarPrice, colorer: ISeriesBarColorer<TSeriesType>, row: SeriesPlotRow<TSeriesType>): ItemType;
 
 	protected _createRawItemBase(time: TimePointIndex, price: BarPrice): PricedValue & TimedValue {
 		return {
@@ -41,26 +41,34 @@ export abstract class LinePaneViewBase<
 
 	protected _fillRawPoints(): void {
 		const colorer = this._series.barColorer();
-		this._items = this._series.conflatedBars().rows().map((row: SeriesPlotRow<TSeriesType>) => {
-			const isConflated = (row.originalDataCount ?? 1) > 1;
-			let value: BarPrice;
+		const rows = this._series.conflatedBars().source();
+		const [from, to] = this._positionsToFill();
+		const items: ItemType[] = [];
+		for (let position = from; position < to; position++) {
+			const row = rows.rowAt(position);
+			items.push(this._createRawItem(row.index, this._priceToDraw(row), colorer, row));
+		}
+		this._items = this._reduceItems(items, this._barsPerItem());
+	}
 
-			if (isConflated) {
-				const high = row.value[PlotRowValueIndex.High];
-				const low = row.value[PlotRowValueIndex.Low];
-				const close = row.value[PlotRowValueIndex.Close];
+	/**
+	 * Join the bars of each group of `barsPerItem` time points (grouped by index, so panning never regroups them).
+	 */
+	protected _reduceItems(items: ItemType[], barsPerItem: number): ItemType[] {
+		return items;
+	}
 
-				const highMove = Math.abs(high - close);
-				const lowMove = Math.abs(low - close);
+	private _priceToDraw(row: SeriesPlotRow<TSeriesType>): BarPrice {
+		const close = row.value[PlotRowValueIndex.Close];
+		if ((row.originalDataCount ?? 1) <= 1) {
+			return close as BarPrice;
+		}
 
-				// in case of conflation we want to show more extreme price to represent the range
-				// and we choose the one which is further from the close price
-				value = (highMove > lowMove) ? high as BarPrice : low as BarPrice;
-			} else {
-				value = row.value[PlotRowValueIndex.Close] as BarPrice;
-			}
+		const high = row.value[PlotRowValueIndex.High];
+		const low = row.value[PlotRowValueIndex.Low];
 
-			return this._createRawItem(row.index, value, colorer);
-		});
+		// in case of conflation we want to show more extreme price to represent the range
+		// and we choose the one which is further from the close price
+		return (Math.abs(high - close) > Math.abs(low - close) ? high : low) as BarPrice;
 	}
 }

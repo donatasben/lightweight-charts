@@ -15,7 +15,7 @@ export class SeriesCandlesticksPaneView extends BarsPaneViewBase<'Candlestick', 
 	protected _createRawItem(time: TimePointIndex, bar: SeriesPlotRow<'Candlestick'>, colorer: SeriesBarColorer<'Candlestick'>): CandlestickItem {
 		return {
 			...this._createDefaultItem(time, bar, colorer),
-			...colorer.barStyle(time),
+			...colorer.barStyle(time, { value: bar }),
 		};
 	}
 
@@ -24,7 +24,7 @@ export class SeriesCandlesticksPaneView extends BarsPaneViewBase<'Candlestick', 
 	}
 
 	protected override _reduceItems(items: CandlestickItem[], barsPerItem: number): CandlestickItem[] {
-		return reduceCandlestickItems(items, barsPerItem);
+		return barsPerItem === 1 ? items : reduceCandlestickItems(items, barsPerItem);
 	}
 
 	protected _prepareRendererData(): void {

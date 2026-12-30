@@ -1,25 +1,45 @@
+import { BarPrice } from '../../model/bar';
+import { Coordinate } from '../../model/coordinate';
+import { PlotRowValueIndex } from '../../model/plot-data';
+import { PlotRowsSource } from '../../model/plot-rows';
 import { PricedValue } from '../../model/price-scale';
 import { TimedValue, TimePointIndex } from '../../model/time-data';
 import { CandlestickItem } from '../../renderers/candlesticks-renderer';
+import { LineStrokeItem } from '../../renderers/line-renderer';
 
 function groupOf(item: TimedValue, barsPerItem: number): number {
 	return Math.floor(item.time / barsPerItem);
 }
 
 /**
- * One point per group, plus both sides of every colour change: a transparent point is a gap in the line and must stay one.
+ * The points of a line that get drawn. When bars share a pixel: one point per group, plus both sides of every colour change,
+ * because a transparent point is a gap in the line and must stay one. Reads the packed rows, so a point that is not drawn never
+ * becomes an object.
  */
-export function reduceLineItems<T extends TimedValue & { lineColor: string }>(items: readonly T[], barsPerItem: number): T[] {
-	const result: T[] = [];
-	const last = items.length - 1;
+export function createLineItems(rows: PlotRowsSource, from: number, to: number, barsPerItem: number, seriesColor: string): LineStrokeItem[] {
+	const colorAt = (position: number) => rows.extrasAt(position)?.color ?? seriesColor;
+	const result: LineStrokeItem[] = [];
 	let previousGroup = NaN;
-	for (let i = 0; i <= last; i++) {
-		const item = items[i];
-		const group = groupOf(item, barsPerItem);
-		if (group !== previousGroup || i === last || item.lineColor !== items[i - 1].lineColor || item.lineColor !== items[i + 1].lineColor) {
-			result.push(item);
+	let previousColor = '';
+	for (let position = from; position < to; position++) {
+		const time = rows.indexAt(position);
+		const lineColor = colorAt(position);
+		if (barsPerItem > 1) {
+			const group = Math.floor(time / barsPerItem);
+			const sharesPixel = group === previousGroup && position < rows.length - 1 && lineColor === previousColor && lineColor === colorAt(position + 1);
+			previousGroup = group;
+			previousColor = lineColor;
+			if (sharesPixel) {
+				continue;
+			}
 		}
-		previousGroup = group;
+		result.push({
+			time,
+			price: rows.valueAt(position, PlotRowValueIndex.Close) as BarPrice,
+			x: NaN as Coordinate,
+			y: NaN as Coordinate,
+			lineColor,
+		});
 	}
 	return result;
 }

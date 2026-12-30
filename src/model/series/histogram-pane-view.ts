@@ -4,6 +4,7 @@ import { BarPrice } from '../../model/bar';
 import { Coordinate } from '../../model/coordinate';
 import { InternalHitTestCandidate } from '../../model/internal-hit-test';
 import { ISeriesBarColorer } from '../../model/series-bar-colorer';
+import { SeriesPlotRow } from '../../model/series-data';
 import { TimePointIndex } from '../../model/time-data';
 import { HistogramItem, PaneRendererHistogram, PaneRendererHistogramData } from '../../renderers/histogram-renderer';
 import { hitTestSeriesRange } from '../../renderers/range-hit-test';
@@ -34,10 +35,10 @@ export class SeriesHistogramPaneView extends LinePaneViewBase<'Histogram', Histo
 		);
 	}
 
-	protected _createRawItem(time: TimePointIndex, price: BarPrice, colorer: ISeriesBarColorer<'Histogram'>): HistogramItem {
+	protected _createRawItem(time: TimePointIndex, price: BarPrice, colorer: ISeriesBarColorer<'Histogram'>, row: SeriesPlotRow<'Histogram'>): HistogramItem {
 		return {
 			...this._createRawItemBase(time, price),
-			...colorer.barStyle(time),
+			...colorer.barStyle(time, { value: row }),
 		};
 	}
 
@@ -46,7 +47,7 @@ export class SeriesHistogramPaneView extends LinePaneViewBase<'Histogram', Histo
 	}
 
 	protected override _reduceItems(items: HistogramItem[], barsPerItem: number): HistogramItem[] {
-		return reduceHistogramItems(items, barsPerItem);
+		return barsPerItem === 1 ? items : reduceHistogramItems(items, barsPerItem);
 	}
 
 	protected _prepareRendererData(): void {

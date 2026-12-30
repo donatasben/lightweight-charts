@@ -2,6 +2,7 @@ import { BarPrice } from '../../model/bar';
 import { IChartModelBase } from '../../model/chart-model';
 import { ISeries } from '../../model/iseries';
 import { ISeriesBarColorer } from '../../model/series-bar-colorer';
+import { SeriesPlotRow } from '../../model/series-data';
 import { TimePointIndex } from '../../model/time-data';
 import { AreaFillItem, PaneRendererArea } from '../../renderers/area-renderer';
 import { LineStrokeItem, PaneRendererLine } from '../../renderers/line-renderer';
@@ -40,10 +41,10 @@ export class SeriesAreaPaneView extends LineHitTestPaneViewBase<'Area', AreaFill
 		return this._hoveredSourcePaneViews;
 	}
 
-	protected _createRawItem(time: TimePointIndex, price: BarPrice, colorer: ISeriesBarColorer<'Area'>): AreaFillItem & LineStrokeItem {
+	protected _createRawItem(time: TimePointIndex, price: BarPrice, colorer: ISeriesBarColorer<'Area'>, row: SeriesPlotRow<'Area'>): AreaFillItem & LineStrokeItem {
 		return {
 			...this._createRawItemBase(time, price),
-			...colorer.barStyle(time),
+			...colorer.barStyle(time, { value: row }),
 		};
 	}
 

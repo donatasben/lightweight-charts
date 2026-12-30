@@ -5,9 +5,15 @@ import { IChartModelBase } from '../chart-model';
 import { InternalHitTestCandidate } from '../internal-hit-test';
 import { ISeries } from '../iseries';
 import { PriceScale } from '../price-scale';
+import { RangeImpl } from '../range-impl';
 import { SeriesType } from '../series-options';
-import { SeriesItemsIndexesRange, TimedValue, visibleTimedValues } from '../time-data';
+import { SeriesItemsIndexesRange, TimedValue, TimePointIndex, visibleTimedValues } from '../time-data';
 import { ITimeScale } from '../time-scale';
+
+// time points; a power of 2, never smaller than the biggest group of bars that share an item
+const ITEMS_STEP = 256;
+
+let panRoomSeed = 0;
 
 export abstract class SeriesPaneViewBase<TSeriesType extends SeriesType, ItemType extends TimedValue, TRenderer extends IPaneRenderer> implements IUpdatablePaneView {
 	protected readonly _series: ISeries<TSeriesType>;
@@ -20,14 +26,20 @@ export abstract class SeriesPaneViewBase<TSeriesType extends SeriesType, ItemTyp
 	protected readonly abstract _renderer: TRenderer;
 	private readonly _extendedVisibleRange: boolean;
 	private _lastConflationKey: number = -1;
-	// every bar; _items is what gets drawn: the same array, or fewer items while several bars share a pixel
-	private _fullItems: ItemType[] = [];
+	// _items exist for these time points only: the view + some room to pan. An item is an object of ~100 bytes, so items for
+	// all bars of a deep chart cost more than the data itself, and each new bar built them all again.
+	private _itemsFrom: number = 0;
+	private _itemsTo: number = -1;
+	private readonly _panRoom: number;
 	private _reduction: number = 1;
 
 	public constructor(series: ISeries<TSeriesType>, model: IChartModelBase, extendedVisibleRange: boolean) {
 		this._series = series;
 		this._model = model;
 		this._extendedVisibleRange = extendedVisibleRange;
+		// 0.5 to 1 screen, another amount for each series: while panning, their items are renewed in different frames
+		panRoomSeed = (panRoomSeed + 0.618) % 1;
+		this._panRoom = 0.5 + panRoomSeed / 2;
 	}
 
 	public update(updateType?: UpdateType): void {
@@ -68,11 +80,28 @@ export abstract class SeriesPaneViewBase<TSeriesType extends SeriesType, ItemTyp
 		return null;
 	}
 
-	protected _updateOptions(): void {
-		this._items = this._items.map((item: ItemType) => ({
-			...item,
-			...this._series.barColorer().barStyle(item.time),
-		}));
+	/**
+	 * Positions (from, to) of the rows that need an item: those around the view, plus the nearest one on each side.
+	 */
+	protected _positionsToFill(): [number, number] {
+		const bars = this._series.conflatedBars();
+		return this._itemsTo === Infinity
+			? [0, bars.size()]
+			: bars.positionsAround(this._itemsFrom as TimePointIndex, this._itemsTo as TimePointIndex);
+	}
+
+	/**
+	 * Whether the pane view makes items for all bars, not only around the view.
+	 */
+	protected _needsAllItems(): boolean {
+		return false;
+	}
+
+	/**
+	 * How many time points share one drawn item, 1 = each bar has its own. The items are grouped in _fillRawPoints.
+	 */
+	protected _barsPerItem(): number {
+		return this._reduction;
 	}
 
 	protected abstract _convertToCoordinates(priceScale: PriceScale, timeScale: ITimeScale, firstValue: number): void;
@@ -94,28 +123,16 @@ export abstract class SeriesPaneViewBase<TSeriesType extends SeriesType, ItemTyp
 			this._lastConflationKey = currentConflationKey;
 		}
 
-		const itemsChanged = this._dataInvalidated || this._optionsInvalidated;
-		if (itemsChanged) {
-			this._items = this._fullItems;
-		}
+		const reduction = conflationEnabled ? 1 : this._reductionFactor();
+		const visibleBars = timeScale.visibleStrictRange();
+		const viewLeftItems = visibleBars !== null && (visibleBars.left() < this._itemsFrom || visibleBars.right() > this._itemsTo);
 
-		if (this._dataInvalidated) {
+		if (this._dataInvalidated || this._optionsInvalidated || viewLeftItems || reduction !== this._reduction) {
+			this._reduction = reduction;
+			this._placeItems(visibleBars, conflationEnabled);
 			this._fillRawPoints();
 			this._dataInvalidated = false;
-		}
-
-		if (this._optionsInvalidated) {
-			this._updateOptions();
 			this._optionsInvalidated = false;
-		}
-
-		const reduction = conflationEnabled ? 1 : this._reductionFactor();
-		if (itemsChanged || reduction !== this._reduction) {
-			if (itemsChanged) {
-				this._fullItems = this._items;
-			}
-			this._items = reduction === 1 ? this._fullItems : this._reduceItems(this._fullItems, reduction);
-			this._reduction = reduction;
 			this._invalidated = true;
 		}
 
@@ -132,17 +149,25 @@ export abstract class SeriesPaneViewBase<TSeriesType extends SeriesType, ItemTyp
 		return 0;
 	}
 
-	/**
-	 * Join the bars of each group of `barsPerItem` time points (grouped by index, so panning never regroups them).
-	 */
-	protected _reduceItems(items: ItemType[], barsPerItem: number): ItemType[] {
-		return items;
+	private _placeItems(visibleBars: RangeImpl<TimePointIndex> | null, conflationEnabled: boolean): void {
+		if (conflationEnabled || this._needsAllItems()) {
+			this._itemsFrom = -Infinity;
+			this._itemsTo = Infinity;
+		} else if (visibleBars === null) {
+			this._itemsFrom = 0;
+			this._itemsTo = -1;
+		} else {
+			const room = Math.max(ITEMS_STEP, visibleBars.count() * this._panRoom);
+			// whole steps: a group of bars that share an item is never cut in two
+			this._itemsFrom = Math.floor((visibleBars.left() - room) / ITEMS_STEP) * ITEMS_STEP;
+			this._itemsTo = Math.ceil((visibleBars.right() + room) / ITEMS_STEP) * ITEMS_STEP - 1;
+		}
 	}
 
 	private _reductionFactor(): number {
 		const barsPerItem = this._reductionPixels() / (this._model.timeScale().barSpacing() * (window.devicePixelRatio || 1));
 		// powers of 2: a zoom regroups the bars only a few times on its way
-		return barsPerItem < 2 ? 1 : Math.pow(2, Math.floor(Math.log2(barsPerItem)));
+		return barsPerItem < 2 ? 1 : Math.min(ITEMS_STEP, Math.pow(2, Math.floor(Math.log2(barsPerItem))));
 	}
 
 	private _makeValidImpl(): void {

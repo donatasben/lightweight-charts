@@ -8,7 +8,7 @@ import { clone, DeepPartial, isBoolean, merge } from '../helpers/strict-type-che
 
 import { ChartOptionsImpl, ChartOptionsInternal } from '../model/chart-model';
 import { CrosshairMode } from '../model/crosshair';
-import { DataUpdatesConsumer, isFulfilledData, SeriesDataItemTypeMap, WhitespaceData } from '../model/data-consumer';
+import { DataUpdatesConsumer, isFulfilledData, PackedSeriesData, SeriesDataItemTypeMap, WhitespaceData } from '../model/data-consumer';
 import { DataLayer, DataUpdateResponse, SeriesChanges } from '../model/data-layer';
 import { CustomData, ICustomSeriesPaneView } from '../model/icustom-series';
 import { IHorzScaleBehavior } from '../model/ihorz-scale-behavior';
@@ -230,6 +230,10 @@ export class ChartApi<HorzScaleItem> implements IChartApiBase<HorzScaleItem>, Da
 
 	public applyNewData<TSeriesType extends SeriesType>(series: Series<TSeriesType>, data: SeriesDataItemTypeMap<HorzScaleItem>[TSeriesType][]): void {
 		this._sendUpdateToChart(this._dataLayer.setSeriesData(series, data));
+	}
+
+	public applyPackedData<TSeriesType extends SeriesType>(series: Series<TSeriesType>, data: PackedSeriesData): void {
+		this._sendUpdateToChart(this._dataLayer.setPackedSeriesData(series, data));
 	}
 
 	public updateData<TSeriesType extends SeriesType>(series: Series<TSeriesType>, data: SeriesDataItemTypeMap<HorzScaleItem>[TSeriesType], historicalUpdate: boolean): void {

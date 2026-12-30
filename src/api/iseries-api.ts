@@ -2,7 +2,7 @@ import { IPriceFormatter } from '../formatters/iprice-formatter';
 
 import { BarPrice } from '../model/bar';
 import { Coordinate } from '../model/coordinate';
-import { SeriesDataItemTypeMap } from '../model/data-consumer';
+import { PackedSeriesData, SeriesDataItemTypeMap } from '../model/data-consumer';
 import { Time } from '../model/horz-scale-behavior-time/types';
 import { LastValueDataResult } from '../model/iseries';
 import { MismatchDirection } from '../model/plot-list';
@@ -161,6 +161,17 @@ export interface ISeriesApi<
 	 * ```
 	 */
 	setData(data: TData[]): void;
+
+	/**
+	 * Sets or replaces series data from packed columns: the same as {@link setData}, without an object per point.
+	 *
+	 * @param data - Times and values, ordered (earlier time point goes first).
+	 * @example
+	 * ```js
+	 * lineSeries.setPackedData({ time: Float64Array.of(1642425322, 1642425382), values: Float64Array.of(1.5, 1.6) });
+	 * ```
+	 */
+	setPackedData(data: PackedSeriesData): void;
 
 	/**
 	 * Adds new data item to the existing set (or updates the latest item if times of the passed/latest items are equal).

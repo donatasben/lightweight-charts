@@ -13,6 +13,7 @@ import { BusinessDay, Time, TimePoint, UTCTimestamp } from '../../src/model/horz
 import { PlotRowValueIndex } from '../../src/model/plot-data';
 import { PlotList } from '../../src/model/plot-list';
 import { Series } from '../../src/model/series';
+import { SeriesPlotRow } from '../../src/model/series-data';
 import { SeriesType } from '../../src/model/series-options';
 import { TimePointIndex } from '../../src/model/time-data';
 
@@ -71,7 +72,7 @@ describe('DataLayer', () => {
 
 		const updateResult1 = dataLayer.setSeriesData(series1, [dataItemAt(1000 as UTCTimestamp), dataItemAt(3000 as UTCTimestamp)]);
 		expect(updateResult1.timeScale.baseIndex).to.be.equal(1 as TimePointIndex);
-		expect(updateResult1.timeScale.points).excludingEvery('pointData').to.have.deep.members([
+		expect(updateResult1.timeScale.points).to.have.deep.members([
 			{ time: { timestamp: 1000 }, timeWeight: 70, originalTime: 1000 },
 			{ time: { timestamp: 3000 }, timeWeight: 22, originalTime: 3000 },
 		]);
@@ -81,15 +82,15 @@ describe('DataLayer', () => {
 			expect(series).to.be.equal(series1);
 			expect(updatePacket.data.length).to.be.equal(2);
 
-			expect(updatePacket.data[0].index).to.be.equal(0 as TimePointIndex);
-			expect((updatePacket.data[0].time as unknown as TimePoint).timestamp).to.be.equal(1000 as UTCTimestamp);
-			expect(updatePacket.data[1].index).to.be.equal(1 as TimePointIndex);
-			expect((updatePacket.data[1].time as unknown as TimePoint).timestamp).to.be.equal(3000 as UTCTimestamp);
+			expect(updatePacket.data.toArray()[0].index).to.be.equal(0 as TimePointIndex);
+			expect((updatePacket.data.toArray()[0].time as unknown as TimePoint).timestamp).to.be.equal(1000 as UTCTimestamp);
+			expect(updatePacket.data.toArray()[1].index).to.be.equal(1 as TimePointIndex);
+			expect((updatePacket.data.toArray()[1].time as unknown as TimePoint).timestamp).to.be.equal(3000 as UTCTimestamp);
 		});
 
 		const updateResult2 = dataLayer.setSeriesData(series2, [dataItemAt(2000 as UTCTimestamp), dataItemAt(4000 as UTCTimestamp)]);
 		expect(updateResult2.timeScale.baseIndex).to.be.equal(3 as TimePointIndex);
-		expect(updateResult2.timeScale.points).excludingEvery('pointData').to.have.deep.members([
+		expect(updateResult2.timeScale.points).to.have.deep.members([
 			{ time: { timestamp: 1000 }, timeWeight: 70, originalTime: 1000 },
 			{ time: { timestamp: 2000 }, timeWeight: 22, originalTime: 2000 },
 			{ time: { timestamp: 3000 }, timeWeight: 21, originalTime: 3000 },
@@ -101,15 +102,15 @@ describe('DataLayer', () => {
 			if (series === series1) {
 				expect(updatePacket.data.length).to.be.equal(2);
 
-				expect(updatePacket.data[0].index).to.be.equal(0 as TimePointIndex);
-				expect(updatePacket.data[0].time).to.be.deep.equal({ timestamp: 1000 });
-				expect(updatePacket.data[1].index).to.be.equal(2 as TimePointIndex);
-				expect(updatePacket.data[1].time).to.be.deep.equal({ timestamp: 3000 });
+				expect(updatePacket.data.toArray()[0].index).to.be.equal(0 as TimePointIndex);
+				expect(updatePacket.data.toArray()[0].time).to.be.deep.equal({ timestamp: 1000 });
+				expect(updatePacket.data.toArray()[1].index).to.be.equal(2 as TimePointIndex);
+				expect(updatePacket.data.toArray()[1].time).to.be.deep.equal({ timestamp: 3000 });
 			} else {
-				expect(updatePacket.data[0].index).to.be.equal(1 as TimePointIndex);
-				expect(updatePacket.data[0].time).to.be.deep.equal({ timestamp: 2000 });
-				expect(updatePacket.data[1].index).to.be.equal(3 as TimePointIndex);
-				expect(updatePacket.data[1].time).to.be.deep.equal({ timestamp: 4000 });
+				expect(updatePacket.data.toArray()[0].index).to.be.equal(1 as TimePointIndex);
+				expect(updatePacket.data.toArray()[0].time).to.be.deep.equal({ timestamp: 2000 });
+				expect(updatePacket.data.toArray()[1].index).to.be.equal(3 as TimePointIndex);
+				expect(updatePacket.data.toArray()[1].time).to.be.deep.equal({ timestamp: 4000 });
 			}
 		});
 	});
@@ -132,7 +133,7 @@ describe('DataLayer', () => {
 		expect(series2Updates).not.to.be.equal(undefined);
 		expect(series2Updates?.data.length).to.be.equal(2);
 
-		const series2UpdatesData = series2Updates?.data || [];
+		const series2UpdatesData = series2Updates?.data.toArray() || [];
 		expect(series2UpdatesData[0].index).to.be.equal(0 as TimePointIndex);
 		expect(series2UpdatesData[0].time).to.be.deep.equal({ timestamp: 1000 });
 		expect(series2UpdatesData[1].index).to.be.equal(1 as TimePointIndex);
@@ -154,7 +155,7 @@ describe('DataLayer', () => {
 		const updateResult = dataLayer.removeSeries(series3);
 
 		expect(updateResult.timeScale.baseIndex).to.be.equal(3 as TimePointIndex);
-		expect(updateResult.timeScale.points).excludingEvery('pointData').to.have.deep.members([
+		expect(updateResult.timeScale.points).to.have.deep.members([
 			{ time: { timestamp: 2000 }, timeWeight: 70, originalTime: 2000 },
 			{ time: { timestamp: 3000 }, timeWeight: 21, originalTime: 3000 },
 			{ time: { timestamp: 5000 }, timeWeight: 30, originalTime: 5000 },
@@ -166,18 +167,18 @@ describe('DataLayer', () => {
 		const series1Update = updateResult.series.get(series1);
 		expect(series1Update).not.to.be.equal(undefined);
 		expect(series1Update?.data.length).to.be.equal(2);
-		expect(series1Update?.data[0].index).to.be.equal(0 as TimePointIndex);
-		expect(series1Update?.data[0].time).to.be.deep.equal({ timestamp: 2000 });
-		expect(series1Update?.data[1].index).to.be.equal(2 as TimePointIndex);
-		expect(series1Update?.data[1].time).to.be.deep.equal({ timestamp: 5000 });
+		expect(series1Update?.data.toArray()[0].index).to.be.equal(0 as TimePointIndex);
+		expect(series1Update?.data.toArray()[0].time).to.be.deep.equal({ timestamp: 2000 });
+		expect(series1Update?.data.toArray()[1].index).to.be.equal(2 as TimePointIndex);
+		expect(series1Update?.data.toArray()[1].time).to.be.deep.equal({ timestamp: 5000 });
 
 		const series2Update = updateResult.series.get(series2);
 		expect(series2Update).not.to.be.equal(undefined);
 		expect(series2Update?.data.length).to.be.equal(2);
-		expect(series2Update?.data[0].index).to.be.equal(1 as TimePointIndex);
-		expect(series2Update?.data[0].time).to.be.deep.equal({ timestamp: 3000 });
-		expect(series2Update?.data[1].index).to.be.equal(3 as TimePointIndex);
-		expect(series2Update?.data[1].time).to.be.deep.equal({ timestamp: 7000 });
+		expect(series2Update?.data.toArray()[0].index).to.be.equal(1 as TimePointIndex);
+		expect(series2Update?.data.toArray()[0].time).to.be.deep.equal({ timestamp: 3000 });
+		expect(series2Update?.data.toArray()[1].index).to.be.equal(3 as TimePointIndex);
+		expect(series2Update?.data.toArray()[1].time).to.be.deep.equal({ timestamp: 7000 });
 
 		const series3Update = updateResult.series.get(series3);
 		expect(series3Update).not.to.be.equal(undefined);
@@ -221,7 +222,7 @@ describe('DataLayer', () => {
 		// add a new point
 		const updateResult1 = dataLayer.updateSeriesData(series1, dataItemAt(5000 as UTCTimestamp), false);
 		expect(updateResult1.timeScale.baseIndex).to.be.equal(4 as TimePointIndex);
-		expect(updateResult1.timeScale.points).excludingEvery('pointData').to.have.deep.members([
+		expect(updateResult1.timeScale.points).to.have.deep.members([
 			{ time: { timestamp: 1000 }, timeWeight: 70, originalTime: 1000 },
 			{ time: { timestamp: 2000 }, timeWeight: 22, originalTime: 2000 },
 			{ time: { timestamp: 3000 }, timeWeight: 21, originalTime: 3000 },
@@ -235,15 +236,15 @@ describe('DataLayer', () => {
 		updateResult1.series.forEach((updatePacket: SeriesChanges, series: Series) => {
 			expect(series).to.be.equal(series1);
 			expect(updatePacket.data.length).to.be.equal(1);
-			expect(updatePacket.data[0].index).to.be.equal(4 as TimePointIndex);
-			expect(updatePacket.data[0].time).to.be.deep.equal({ timestamp: 5000 });
+			expect(updatePacket.data.toArray()[0].index).to.be.equal(4 as TimePointIndex);
+			expect(updatePacket.data.toArray()[0].time).to.be.deep.equal({ timestamp: 5000 });
 		});
 		*/
 
 		// add one more point
 		const updateResult2 = dataLayer.updateSeriesData(series2, dataItemAt(6000 as UTCTimestamp), false);
 		expect(updateResult2.timeScale.baseIndex).to.be.equal(5 as TimePointIndex);
-		expect(updateResult2.timeScale.points).excludingEvery('pointData').to.have.deep.members([
+		expect(updateResult2.timeScale.points).to.have.deep.members([
 			{ time: { timestamp: 1000 }, timeWeight: 70, originalTime: 1000 },
 			{ time: { timestamp: 2000 }, timeWeight: 22, originalTime: 2000 },
 			{ time: { timestamp: 3000 }, timeWeight: 21, originalTime: 3000 },
@@ -258,8 +259,8 @@ describe('DataLayer', () => {
 		updateResult2.series.forEach((updatePacket: SeriesChanges, series: Series) => {
 			expect(series).to.be.equal(series2);
 			expect(updatePacket.data.length).to.be.equal(1);
-			expect(updatePacket.data[0].index).to.be.equal(5 as TimePointIndex);
-			expect(updatePacket.data[0].time).to.be.deep.equal({ timestamp: 6000 });
+			expect(updatePacket.data.toArray()[0].index).to.be.equal(5 as TimePointIndex);
+			expect(updatePacket.data.toArray()[0].time).to.be.deep.equal({ timestamp: 6000 });
 		});
 		*/
 	});
@@ -282,7 +283,7 @@ describe('DataLayer', () => {
 		expect(updateResult1.series.size).to.be.equal(1);
 		updateResult1.series.forEach((updatePacket: SeriesChanges, series: Series<SeriesType>) => {
 			expect(series).to.be.equal(series1);
-			expect(updatePacket.data).excludingEvery(['value', 'originalTime']).to.have.deep.members([
+			expect(updatePacket.data.toArray()).excludingEvery(['value', 'originalTime']).to.have.deep.members([
 				{ index: 0, time: { timestamp: 1000 } },
 				{ index: 2, time: { timestamp: 4000 } },
 			]);
@@ -296,7 +297,7 @@ describe('DataLayer', () => {
 		expect(updateResult2.series.size).to.be.equal(1);
 		updateResult2.series.forEach((updatePacket: SeriesChanges, series: Series<SeriesType>) => {
 			expect(series).to.be.equal(series2);
-			expect(updatePacket.data).excludingEvery(['value', 'originalTime']).to.have.deep.members([
+			expect(updatePacket.data.toArray()).excludingEvery(['value', 'originalTime']).to.have.deep.members([
 				{ index: 1, time: { timestamp: 2000 } },
 				{ index: 2, time: { timestamp: 4000 } },
 			]);
@@ -338,16 +339,16 @@ describe('DataLayer', () => {
 		expect(updateResult1.series.size).to.be.equal(1);
 		updateResult1.series.forEach((updatePacket: SeriesChanges, series: Series<SeriesType>) => {
 			expect(series).to.be.equal(series1);
-			expect(updatePacket.data).excludingEvery(['value', 'originalTime']).to.have.deep.members([
+			expect(updatePacket.data.toArray()).excludingEvery(['value', 'originalTime']).to.have.deep.members([
 				{ index: 0, time: { timestamp: 1000 } },
 				{ index: 2, time: { timestamp: 3000 } },
 				{ index: 3, time: { timestamp: 4000 } },
 				{ index: 5, time: { timestamp: 6000 } },
 				{ index: 7, time: { timestamp: 8000 } },
 			]);
-			expect(updatePacket.data[0].value[PlotRowValueIndex.Close]).to.be.equal(0);
-			expect(updatePacket.data[1].value[PlotRowValueIndex.Close]).to.be.equal(1);
-			expect(updatePacket.data[2].value[PlotRowValueIndex.Close]).to.be.equal(0);
+			expect(updatePacket.data.toArray()[0].value[PlotRowValueIndex.Close]).to.be.equal(0);
+			expect(updatePacket.data.toArray()[1].value[PlotRowValueIndex.Close]).to.be.equal(1);
+			expect(updatePacket.data.toArray()[2].value[PlotRowValueIndex.Close]).to.be.equal(0);
 		});
 		const updateResult2 = dataLayer.updateSeriesData(series1, changedDataItemAt(6000 as UTCTimestamp), HISTORICAL_UPDATE);
 		expect(updateResult2.timeScale.baseIndex).to.be.equal(7 as TimePointIndex);
@@ -356,16 +357,16 @@ describe('DataLayer', () => {
 		expect(updateResult2.series.size).to.be.equal(1);
 		updateResult2.series.forEach((updatePacket: SeriesChanges, series: Series<SeriesType>) => {
 			expect(series).to.be.equal(series1);
-			expect(updatePacket.data).excludingEvery(['value', 'originalTime']).to.have.deep.members([
+			expect(updatePacket.data.toArray()).excludingEvery(['value', 'originalTime']).to.have.deep.members([
 				{ index: 0, time: { timestamp: 1000 } },
 				{ index: 2, time: { timestamp: 3000 } },
 				{ index: 3, time: { timestamp: 4000 } },
 				{ index: 5, time: { timestamp: 6000 } },
 				{ index: 7, time: { timestamp: 8000 } },
 			]);
-			expect(updatePacket.data[2].value[PlotRowValueIndex.Close]).to.be.equal(0);
-			expect(updatePacket.data[3].value[PlotRowValueIndex.Close]).to.be.equal(1);
-			expect(updatePacket.data[4].value[PlotRowValueIndex.Close]).to.be.equal(0);
+			expect(updatePacket.data.toArray()[2].value[PlotRowValueIndex.Close]).to.be.equal(0);
+			expect(updatePacket.data.toArray()[3].value[PlotRowValueIndex.Close]).to.be.equal(1);
+			expect(updatePacket.data.toArray()[4].value[PlotRowValueIndex.Close]).to.be.equal(0);
 		});
 
 		const updateResult3 = dataLayer.updateSeriesData(series1, changedDataItemAt(4000 as UTCTimestamp), HISTORICAL_UPDATE);
@@ -375,16 +376,16 @@ describe('DataLayer', () => {
 		expect(updateResult3.series.size).to.be.equal(1);
 		updateResult3.series.forEach((updatePacket: SeriesChanges, series: Series<SeriesType>) => {
 			expect(series).to.be.equal(series1);
-			expect(updatePacket.data).excludingEvery(['value', 'originalTime']).to.have.deep.members([
+			expect(updatePacket.data.toArray()).excludingEvery(['value', 'originalTime']).to.have.deep.members([
 				{ index: 0, time: { timestamp: 1000 } },
 				{ index: 2, time: { timestamp: 3000 } },
 				{ index: 3, time: { timestamp: 4000 } },
 				{ index: 5, time: { timestamp: 6000 } },
 				{ index: 7, time: { timestamp: 8000 } },
 			]);
-			expect(updatePacket.data[2].value[PlotRowValueIndex.Close]).to.be.equal(1);
-			expect(updatePacket.data[3].value[PlotRowValueIndex.Close]).to.be.equal(1);
-			expect(updatePacket.data[4].value[PlotRowValueIndex.Close]).to.be.equal(0);
+			expect(updatePacket.data.toArray()[2].value[PlotRowValueIndex.Close]).to.be.equal(1);
+			expect(updatePacket.data.toArray()[3].value[PlotRowValueIndex.Close]).to.be.equal(1);
+			expect(updatePacket.data.toArray()[4].value[PlotRowValueIndex.Close]).to.be.equal(0);
 		});
 
 		const updateResult4 = dataLayer.updateSeriesData(series1, changedDataItemAt(8000 as UTCTimestamp), HISTORICAL_UPDATE);
@@ -394,14 +395,14 @@ describe('DataLayer', () => {
 		expect(updateResult4.series.size).to.be.equal(1);
 		updateResult4.series.forEach((updatePacket: SeriesChanges, series: Series<SeriesType>) => {
 			expect(series).to.be.equal(series1);
-			expect(updatePacket.data).excludingEvery(['value', 'originalTime']).to.have.deep.members([
+			expect(updatePacket.data.toArray()).excludingEvery(['value', 'originalTime']).to.have.deep.members([
 				{ index: 0, time: { timestamp: 1000 } },
 				{ index: 2, time: { timestamp: 3000 } },
 				{ index: 3, time: { timestamp: 4000 } },
 				{ index: 5, time: { timestamp: 6000 } },
 				{ index: 7, time: { timestamp: 8000 } },
 			]);
-			expect(updatePacket.data[4].value[PlotRowValueIndex.Close]).to.be.equal(1);
+			expect(updatePacket.data.toArray()[4].value[PlotRowValueIndex.Close]).to.be.equal(1);
 		});
 	});
 
@@ -418,7 +419,7 @@ describe('DataLayer', () => {
 		// add a new point in the end of one series but not in the end of all points
 		const updateResult = dataLayer.updateSeriesData(series2, dataItemAt(4000 as UTCTimestamp), false);
 		expect(updateResult.timeScale.baseIndex).to.be.equal(4 as TimePointIndex);
-		expect(updateResult.timeScale.points).excludingEvery('pointData').to.have.deep.members([
+		expect(updateResult.timeScale.points).to.have.deep.members([
 			{ time: { timestamp: 2000 }, timeWeight: 22, originalTime: 2000 },
 			{ time: { timestamp: 3000 }, timeWeight: 21, originalTime: 3000 },
 			{ time: { timestamp: 4000 }, timeWeight: 30, originalTime: 4000 },
@@ -431,22 +432,22 @@ describe('DataLayer', () => {
 			if (series === series1) {
 				expect(updatePacket.data.length).to.be.equal(2);
 
-				expect(updatePacket.data[0].index).to.be.equal(3 as TimePointIndex);
-				expect(updatePacket.data[0].time).to.be.deep.equal({ timestamp: 5000 });
+				expect(updatePacket.data.toArray()[0].index).to.be.equal(3 as TimePointIndex);
+				expect(updatePacket.data.toArray()[0].time).to.be.deep.equal({ timestamp: 5000 });
 
-				expect(updatePacket.data[1].index).to.be.equal(4 as TimePointIndex);
-				expect(updatePacket.data[1].time).to.be.deep.equal({ timestamp: 6000 });
+				expect(updatePacket.data.toArray()[1].index).to.be.equal(4 as TimePointIndex);
+				expect(updatePacket.data.toArray()[1].time).to.be.deep.equal({ timestamp: 6000 });
 			} else {
 				expect(updatePacket.data.length).to.be.equal(3);
 
-				expect(updatePacket.data[0].index).to.be.equal(0 as TimePointIndex);
-				expect(updatePacket.data[0].time).to.be.deep.equal({ timestamp: 2000 });
+				expect(updatePacket.data.toArray()[0].index).to.be.equal(0 as TimePointIndex);
+				expect(updatePacket.data.toArray()[0].time).to.be.deep.equal({ timestamp: 2000 });
 
-				expect(updatePacket.data[1].index).to.be.equal(1 as TimePointIndex);
-				expect(updatePacket.data[1].time).to.be.deep.equal({ timestamp: 3000 });
+				expect(updatePacket.data.toArray()[1].index).to.be.equal(1 as TimePointIndex);
+				expect(updatePacket.data.toArray()[1].time).to.be.deep.equal({ timestamp: 3000 });
 
-				expect(updatePacket.data[2].index).to.be.equal(2 as TimePointIndex);
-				expect(updatePacket.data[2].time).to.be.deep.equal({ timestamp: 4000 });
+				expect(updatePacket.data.toArray()[2].index).to.be.equal(2 as TimePointIndex);
+				expect(updatePacket.data.toArray()[2].time).to.be.deep.equal({ timestamp: 4000 });
 			}
 		});
 	});
@@ -477,7 +478,7 @@ describe('DataLayer', () => {
 			timestamp: 1569974400 as UTCTimestamp,
 		};
 
-		expect(updateResult1.timeScale.points).excludingEvery('pointData').to.have.deep.members([
+		expect(updateResult1.timeScale.points).to.have.deep.members([
 			{ time: timePoint1, timeWeight: 60, originalTime: { day: 1, month: 10, year: 2019 } },
 			{ time: timePoint2, timeWeight: 50, originalTime: { day: 2, month: 10, year: 2019 } },
 		]);
@@ -486,10 +487,10 @@ describe('DataLayer', () => {
 			expect(series).to.be.equal(series);
 			expect(updatePacket.data.length).to.be.equal(2);
 
-			expect(updatePacket.data[0].index).to.be.equal(0 as TimePointIndex);
-			expect((updatePacket.data[0].time as unknown as TimePoint).timestamp).to.be.equal(1569888000 as UTCTimestamp);
-			expect(updatePacket.data[1].index).to.be.equal(1 as TimePointIndex);
-			expect((updatePacket.data[1].time as unknown as TimePoint).timestamp).to.be.equal(1569974400 as UTCTimestamp);
+			expect(updatePacket.data.toArray()[0].index).to.be.equal(0 as TimePointIndex);
+			expect((updatePacket.data.toArray()[0].time as unknown as TimePoint).timestamp).to.be.equal(1569888000 as UTCTimestamp);
+			expect(updatePacket.data.toArray()[1].index).to.be.equal(1 as TimePointIndex);
+			expect((updatePacket.data.toArray()[1].time as unknown as TimePoint).timestamp).to.be.equal(1569974400 as UTCTimestamp);
 		});
 	});
 
@@ -563,10 +564,10 @@ describe('DataLayer', () => {
 			const packet = dataLayer.setSeriesData(series, [item]);
 			const update = ensureDefined(packet.series.get(series));
 
-			expect(update.data[0].value[PlotRowValueIndex.Open]).to.be.equal(item.open);
-			expect(update.data[0].value[PlotRowValueIndex.High]).to.be.equal(item.high);
-			expect(update.data[0].value[PlotRowValueIndex.Low]).to.be.equal(item.low);
-			expect(update.data[0].value[PlotRowValueIndex.Close]).to.be.equal(item.close);
+			expect(update.data.toArray()[0].value[PlotRowValueIndex.Open]).to.be.equal(item.open);
+			expect(update.data.toArray()[0].value[PlotRowValueIndex.High]).to.be.equal(item.high);
+			expect(update.data.toArray()[0].value[PlotRowValueIndex.Low]).to.be.equal(item.low);
+			expect(update.data.toArray()[0].value[PlotRowValueIndex.Close]).to.be.equal(item.close);
 		}
 	});
 
@@ -641,7 +642,7 @@ describe('DataLayer', () => {
 		const seriesUpdate = updateResult.series.get(series);
 		expect(seriesUpdate).not.to.be.equal(undefined);
 
-		expect(seriesUpdate?.data).excludingEvery(['value', 'originalTime']).to.have.deep.members([
+		expect(seriesUpdate?.data.toArray()).excludingEvery(['value', 'originalTime']).to.have.deep.members([
 			{ index: 0, time: { timestamp: 1000 } },
 			{ index: 1, time: { timestamp: 3000 } },
 		]);
@@ -665,7 +666,7 @@ describe('DataLayer', () => {
 
 		const series1Update = updateResult.series.get(series1);
 		expect(series1Update).not.to.be.equal(undefined);
-		expect(series1Update?.data).excludingEvery(['value', 'originalTime']).to.have.deep.members([
+		expect(series1Update?.data.toArray()).excludingEvery(['value', 'originalTime']).to.have.deep.members([
 			{ index: 0, time: { timestamp: 1000 } },
 			{ index: 1, time: { timestamp: 3000 } },
 		]);
@@ -823,7 +824,7 @@ describe('DataLayer', () => {
 			dataLayer.setSeriesData(s2, [lineDataAt(1000 as UTCTimestamp, 1)]);
 			const res = dataLayer.setSeriesData(s2, [lineDataAt(1000 as UTCTimestamp, 2), lineDataAt(2000 as UTCTimestamp, 3)]);
 			expect(res.timeScale.firstChangedPointIndex).to.be.equal(undefined);
-			expect(ensureDefined(res.series.get(s2)).data.map((r: { value: number[] }) => r.value[3])).to.deep.equal([2, 3]);
+			expect(ensureDefined(res.series.get(s2)).data.toArray().map((r: { value: number[] }) => r.value[3])).to.deep.equal([2, 3]);
 		});
 
 		it('should drop the points a series no longer has and keep the ones it still has', () => {
@@ -834,7 +835,7 @@ describe('DataLayer', () => {
 			dataLayer.setSeriesData(s2, [lineDataAt(1000 as UTCTimestamp, 1), lineDataAt(2000 as UTCTimestamp, 1), lineDataAt(3000 as UTCTimestamp, 1)]);
 			const res = dataLayer.setSeriesData(s2, [lineDataAt(2000 as UTCTimestamp, 5)]);
 			expect(ensureDefined(res.timeScale.points).map((p: { time: unknown }) => (p.time as { timestamp: number }).timestamp)).to.deep.equal([1000, 2000]);
-			const rows = ensureDefined(res.series.get(s2)).data;
+			const rows = ensureDefined(res.series.get(s2)).data.toArray();
 			expect(rows.map((r: { index: number; value: number[] }) => [r.index, r.value[3]])).to.deep.equal([[1, 5]]);
 		});
 	});
@@ -861,10 +862,10 @@ describe('DataLayer', () => {
 				expect(seriesUpdate.data.length).to.be.equal(2);
 
 				if (series === series1) {
-					expect(seriesUpdate.data[1].index).to.be.equal(1 as TimePointIndex);
-					expect((seriesUpdate.data[1].time as unknown as TimePoint).timestamp).to.be.equal(4000 as UTCTimestamp);
-					expect(seriesUpdate.data[1].customValues).to.not.be.equal(undefined);
-					expect(seriesUpdate.data[1].customValues).to.deep.equal(
+					expect(seriesUpdate.data.toArray()[1].index).to.be.equal(1 as TimePointIndex);
+					expect((seriesUpdate.data.toArray()[1].time as unknown as TimePoint).timestamp).to.be.equal(4000 as UTCTimestamp);
+					expect(seriesUpdate.data.toArray()[1].customValues).to.not.be.equal(undefined);
+					expect(seriesUpdate.data.toArray()[1].customValues).to.deep.equal(
 						{ testValue: 1234, testString: 'abc' }
 					);
 				}
@@ -893,9 +894,9 @@ describe('DataLayer', () => {
 				expect(seriesUpdate.data.length).to.be.equal(2);
 
 				if (series === series1) {
-					expect(seriesUpdate.data[1].index).to.be.equal(1 as TimePointIndex);
-					expect((seriesUpdate.data[1].time as unknown as TimePoint).timestamp).to.be.equal(4000 as UTCTimestamp);
-					expect(seriesUpdate.data[1].customValues).to.be.equal(undefined);
+					expect(seriesUpdate.data.toArray()[1].index).to.be.equal(1 as TimePointIndex);
+					expect((seriesUpdate.data.toArray()[1].time as unknown as TimePoint).timestamp).to.be.equal(4000 as UTCTimestamp);
+					expect(seriesUpdate.data.toArray()[1].customValues).to.be.equal(undefined);
 				}
 			});
 		});
@@ -928,11 +929,11 @@ describe('DataLayer', () => {
 			expect(seriesUpdate).not.to.be.equal(undefined);
 			expect(seriesUpdate.data.length).to.be.equal(2);
 
-			expect(seriesUpdate.data[0].index).to.be.equal(0 as TimePointIndex);
-			expect((seriesUpdate.data[0].time as unknown as TimePoint).timestamp).to.be.equal(1000 as UTCTimestamp);
+			expect(seriesUpdate.data.toArray()[0].index).to.be.equal(0 as TimePointIndex);
+			expect((seriesUpdate.data.toArray()[0].time as unknown as TimePoint).timestamp).to.be.equal(1000 as UTCTimestamp);
 
-			expect(seriesUpdate.data[1].index).to.be.equal(1 as TimePointIndex);
-			expect((seriesUpdate.data[1].time as unknown as TimePoint).timestamp).to.be.equal(4000 as UTCTimestamp);
+			expect(seriesUpdate.data.toArray()[1].index).to.be.equal(1 as TimePointIndex);
+			expect((seriesUpdate.data.toArray()[1].time as unknown as TimePoint).timestamp).to.be.equal(4000 as UTCTimestamp);
 
 			// Update the last item from whitespace back to a normal data item (without customValue)
 			const updateResultTwo = dataLayer.updateSeriesData(series, dataItemAt(5000 as UTCTimestamp), false);
@@ -940,9 +941,9 @@ describe('DataLayer', () => {
 				expect(seriesUpdateTwo.data.length).to.be.equal(3);
 
 				if (updatedSeries === series) {
-					expect(seriesUpdateTwo.data[2].index).to.be.equal(2 as TimePointIndex);
-					expect((seriesUpdateTwo.data[2].time as unknown as TimePoint).timestamp).to.be.equal(5000 as UTCTimestamp);
-					expect(seriesUpdateTwo.data[2].customValues).to.be.equal(undefined);
+					expect(seriesUpdateTwo.data.toArray()[2].index).to.be.equal(2 as TimePointIndex);
+					expect((seriesUpdateTwo.data.toArray()[2].time as unknown as TimePoint).timestamp).to.be.equal(5000 as UTCTimestamp);
+					expect(seriesUpdateTwo.data.toArray()[2].customValues).to.be.equal(undefined);
 				}
 			});
 		});
@@ -962,7 +963,7 @@ describe('DataLayer', () => {
 			]);
 
 			expect(updateResult.timeScale.baseIndex).to.be.equal(3 as TimePointIndex);
-			expect(updateResult.timeScale.points).excludingEvery('pointData').to.have.deep.members([
+			expect(updateResult.timeScale.points).to.have.deep.members([
 				{ time: { timestamp: 1000 }, timeWeight: 21, originalTime: 1000 },
 				{ time: { timestamp: 2000 }, timeWeight: 22, originalTime: 2000 },
 				{ time: { timestamp: 3000 }, timeWeight: 21, originalTime: 3000 },
@@ -976,11 +977,11 @@ describe('DataLayer', () => {
 			expect(seriesUpdate).not.to.be.equal(undefined);
 			expect(seriesUpdate.data.length).to.be.equal(2);
 
-			expect(seriesUpdate.data[0].index).to.be.equal(0 as TimePointIndex);
-			expect((seriesUpdate.data[0].time as unknown as TimePoint).timestamp).to.be.equal(1000 as UTCTimestamp);
+			expect(seriesUpdate.data.toArray()[0].index).to.be.equal(0 as TimePointIndex);
+			expect((seriesUpdate.data.toArray()[0].time as unknown as TimePoint).timestamp).to.be.equal(1000 as UTCTimestamp);
 
-			expect(seriesUpdate.data[1].index).to.be.equal(3 as TimePointIndex);
-			expect((seriesUpdate.data[1].time as unknown as TimePoint).timestamp).to.be.equal(4000 as UTCTimestamp);
+			expect(seriesUpdate.data.toArray()[1].index).to.be.equal(3 as TimePointIndex);
+			expect((seriesUpdate.data.toArray()[1].time as unknown as TimePoint).timestamp).to.be.equal(4000 as UTCTimestamp);
 		});
 
 		it('should allow to append whitespace via update', () => {
@@ -996,7 +997,7 @@ describe('DataLayer', () => {
 			const updateResult = dataLayer.updateSeriesData(series, whitespaceItemAt(5000 as UTCTimestamp), false);
 
 			expect(updateResult.timeScale.baseIndex).to.be.equal(1 as TimePointIndex);
-			expect(updateResult.timeScale.points).excludingEvery('pointData').to.have.deep.members([
+			expect(updateResult.timeScale.points).to.have.deep.members([
 				{ time: { timestamp: 1000 }, timeWeight: 70, originalTime: 1000 },
 				{ time: { timestamp: 4000 }, timeWeight: 30, originalTime: 4000 },
 				{ time: { timestamp: 5000 }, timeWeight: 21, originalTime: 5000 },
@@ -1009,11 +1010,11 @@ describe('DataLayer', () => {
 			expect(seriesUpdate).not.to.be.equal(undefined);
 			expect(seriesUpdate.data.length).to.be.equal(2);
 
-			expect(seriesUpdate.data[0].index).to.be.equal(0 as TimePointIndex);
-			expect((seriesUpdate.data[0].time as unknown as TimePoint).timestamp).to.be.equal(1000 as UTCTimestamp);
+			expect(seriesUpdate.data.toArray()[0].index).to.be.equal(0 as TimePointIndex);
+			expect((seriesUpdate.data.toArray()[0].time as unknown as TimePoint).timestamp).to.be.equal(1000 as UTCTimestamp);
 
-			expect(seriesUpdate.data[1].index).to.be.equal(1 as TimePointIndex);
-			expect((seriesUpdate.data[1].time as unknown as TimePoint).timestamp).to.be.equal(4000 as UTCTimestamp);
+			expect(seriesUpdate.data.toArray()[1].index).to.be.equal(1 as TimePointIndex);
+			expect((seriesUpdate.data.toArray()[1].time as unknown as TimePoint).timestamp).to.be.equal(4000 as UTCTimestamp);
 		});
 
 		it('should allow to replace whitespace with bar', () => {
@@ -1038,7 +1039,7 @@ describe('DataLayer', () => {
 			const seriesUpdate = updateResult.series.get(series) as SeriesChanges;
 			expect(seriesUpdate).not.to.be.equal(undefined);
 
-			expect(seriesUpdate.data).excludingEvery(['value', 'originalTime']).to.have.deep.members([
+			expect(seriesUpdate.data.toArray()).excludingEvery(['value', 'originalTime']).to.have.deep.members([
 				{ index: 0, time: { timestamp: 1000 } },
 				{ index: 1, time: { timestamp: 4000 } },
 				{ index: 2, time: { timestamp: 5000 } },
@@ -1068,11 +1069,11 @@ describe('DataLayer', () => {
 			expect(seriesUpdate).not.to.be.equal(undefined);
 			expect(seriesUpdate.data.length).to.be.equal(2);
 
-			expect(seriesUpdate.data[0].index).to.be.equal(0 as TimePointIndex);
-			expect((seriesUpdate.data[0].time as unknown as TimePoint).timestamp).to.be.equal(1000 as UTCTimestamp);
+			expect(seriesUpdate.data.toArray()[0].index).to.be.equal(0 as TimePointIndex);
+			expect((seriesUpdate.data.toArray()[0].time as unknown as TimePoint).timestamp).to.be.equal(1000 as UTCTimestamp);
 
-			expect(seriesUpdate.data[1].index).to.be.equal(1 as TimePointIndex);
-			expect((seriesUpdate.data[1].time as unknown as TimePoint).timestamp).to.be.equal(4000 as UTCTimestamp);
+			expect(seriesUpdate.data.toArray()[1].index).to.be.equal(1 as TimePointIndex);
+			expect((seriesUpdate.data.toArray()[1].time as unknown as TimePoint).timestamp).to.be.equal(4000 as UTCTimestamp);
 		});
 
 		it('should insert a bar when a historical update replaces a whitespace in the middle', () => {
@@ -1093,7 +1094,7 @@ describe('DataLayer', () => {
 			expect(updateResult.series.size).to.be.equal(1);
 
 			const seriesUpdate = updateResult.series.get(series) as SeriesChanges;
-			expect(seriesUpdate.data).excludingEvery(['value', 'originalTime']).to.have.deep.members([
+			expect(seriesUpdate.data.toArray()).excludingEvery(['value', 'originalTime']).to.have.deep.members([
 				{ index: 0, time: { timestamp: 1000 } },
 				{ index: 1, time: { timestamp: 2000 } },
 				{ index: 2, time: { timestamp: 3000 } },
@@ -1121,7 +1122,7 @@ describe('DataLayer', () => {
 			expect(updateResult.timeScale.points).to.be.equal(undefined);
 
 			const seriesUpdate = updateResult.series.get(series2) as SeriesChanges;
-			expect(seriesUpdate.data).excludingEvery(['value', 'originalTime']).to.have.deep.members([
+			expect(seriesUpdate.data.toArray()).excludingEvery(['value', 'originalTime']).to.have.deep.members([
 				{ index: 0, time: { timestamp: 1000 } },
 				{ index: 1, time: { timestamp: 2000 } },
 				{ index: 2, time: { timestamp: 3000 } },
@@ -1142,7 +1143,7 @@ describe('DataLayer', () => {
 			const updateResult = dataLayer.updateSeriesData(series, whitespaceItemAt(2000 as UTCTimestamp), true);
 
 			const seriesUpdate = updateResult.series.get(series) as SeriesChanges;
-			expect(seriesUpdate.data).excludingEvery(['value', 'originalTime']).to.have.deep.members([
+			expect(seriesUpdate.data.toArray()).excludingEvery(['value', 'originalTime']).to.have.deep.members([
 				{ index: 0, time: { timestamp: 1000 } },
 				{ index: 2, time: { timestamp: 3000 } },
 			]);
@@ -1167,8 +1168,8 @@ describe('DataLayer', () => {
 			const updateResult = dataLayer.updateSeriesData(series1, dataItemAt(4000 as UTCTimestamp), false);
 
 			const seriesUpdate = updateResult.series.get(series1) as SeriesChanges;
-			expect(seriesUpdate.data.map((row: SeriesChanges['data'][number]) => row.index)).to.be.deep.equal([0, 1, 2, 3]);
-			expect(seriesUpdate.data.map((row: SeriesChanges['data'][number]) => (row.time as unknown as TimePoint).timestamp)).to.be.deep.equal([1000, 2000, 3000, 4000]);
+			expect(seriesUpdate.data.toArray().map((row: SeriesPlotRow) => row.index)).to.be.deep.equal([0, 1, 2, 3]);
+			expect(seriesUpdate.data.toArray().map((row: SeriesPlotRow) => (row.time as unknown as TimePoint).timestamp)).to.be.deep.equal([1000, 2000, 3000, 4000]);
 		});
 
 		it('should not move the last time back when a historical update inserts a bar before trailing whitespace', () => {
@@ -1226,7 +1227,7 @@ describe('DataLayer', () => {
 			const updateResult = dataLayer.updateSeriesData(series2, whitespaceItemAt(4000 as UTCTimestamp), false);
 
 			expect(updateResult.timeScale.baseIndex).to.be.equal(4 as TimePointIndex);
-			expect(updateResult.timeScale.points).excludingEvery('pointData').to.have.deep.members([
+			expect(updateResult.timeScale.points).to.have.deep.members([
 				{ time: { timestamp: 1000 }, timeWeight: 70, originalTime: 1000 },
 				{ time: { timestamp: 2000 }, timeWeight: 22, originalTime: 2000 },
 				{ time: { timestamp: 3000 }, timeWeight: 21, originalTime: 3000 },
@@ -1241,17 +1242,17 @@ describe('DataLayer', () => {
 				expect(seriesUpdate.data.length).to.be.equal(2);
 
 				if (series === series1) {
-					expect(seriesUpdate.data[0].index).to.be.equal(0 as TimePointIndex);
-					expect((seriesUpdate.data[0].time as unknown as TimePoint).timestamp).to.be.equal(1000 as UTCTimestamp);
+					expect(seriesUpdate.data.toArray()[0].index).to.be.equal(0 as TimePointIndex);
+					expect((seriesUpdate.data.toArray()[0].time as unknown as TimePoint).timestamp).to.be.equal(1000 as UTCTimestamp);
 
-					expect(seriesUpdate.data[1].index).to.be.equal(4 as TimePointIndex);
-					expect((seriesUpdate.data[1].time as unknown as TimePoint).timestamp).to.be.equal(5000 as UTCTimestamp);
+					expect(seriesUpdate.data.toArray()[1].index).to.be.equal(4 as TimePointIndex);
+					expect((seriesUpdate.data.toArray()[1].time as unknown as TimePoint).timestamp).to.be.equal(5000 as UTCTimestamp);
 				} else {
-					expect(seriesUpdate.data[0].index).to.be.equal(1 as TimePointIndex);
-					expect((seriesUpdate.data[0].time as unknown as TimePoint).timestamp).to.be.equal(2000 as UTCTimestamp);
+					expect(seriesUpdate.data.toArray()[0].index).to.be.equal(1 as TimePointIndex);
+					expect((seriesUpdate.data.toArray()[0].time as unknown as TimePoint).timestamp).to.be.equal(2000 as UTCTimestamp);
 
-					expect(seriesUpdate.data[1].index).to.be.equal(2 as TimePointIndex);
-					expect((seriesUpdate.data[1].time as unknown as TimePoint).timestamp).to.be.equal(3000 as UTCTimestamp);
+					expect(seriesUpdate.data.toArray()[1].index).to.be.equal(2 as TimePointIndex);
+					expect((seriesUpdate.data.toArray()[1].time as unknown as TimePoint).timestamp).to.be.equal(3000 as UTCTimestamp);
 				}
 			});
 		});
@@ -1295,17 +1296,17 @@ describe('DataLayer', () => {
 				expect(seriesUpdate.data.length).to.be.equal(2);
 
 				if (series === series1) {
-					expect(seriesUpdate.data[0].index).to.be.equal(0 as TimePointIndex);
-					expect((seriesUpdate.data[0].time as unknown as TimePoint).timestamp).to.be.equal(1000 as UTCTimestamp);
+					expect(seriesUpdate.data.toArray()[0].index).to.be.equal(0 as TimePointIndex);
+					expect((seriesUpdate.data.toArray()[0].time as unknown as TimePoint).timestamp).to.be.equal(1000 as UTCTimestamp);
 
-					expect(seriesUpdate.data[1].index).to.be.equal(3 as TimePointIndex);
-					expect((seriesUpdate.data[1].time as unknown as TimePoint).timestamp).to.be.equal(5000 as UTCTimestamp);
+					expect(seriesUpdate.data.toArray()[1].index).to.be.equal(3 as TimePointIndex);
+					expect((seriesUpdate.data.toArray()[1].time as unknown as TimePoint).timestamp).to.be.equal(5000 as UTCTimestamp);
 				} else {
-					expect(seriesUpdate.data[0].index).to.be.equal(1 as TimePointIndex);
-					expect((seriesUpdate.data[0].time as unknown as TimePoint).timestamp).to.be.equal(2000 as UTCTimestamp);
+					expect(seriesUpdate.data.toArray()[0].index).to.be.equal(1 as TimePointIndex);
+					expect((seriesUpdate.data.toArray()[0].time as unknown as TimePoint).timestamp).to.be.equal(2000 as UTCTimestamp);
 
-					expect(seriesUpdate.data[1].index).to.be.equal(2 as TimePointIndex);
-					expect((seriesUpdate.data[1].time as unknown as TimePoint).timestamp).to.be.equal(3000 as UTCTimestamp);
+					expect(seriesUpdate.data.toArray()[1].index).to.be.equal(2 as TimePointIndex);
+					expect((seriesUpdate.data.toArray()[1].time as unknown as TimePoint).timestamp).to.be.equal(3000 as UTCTimestamp);
 				}
 			});
 		});
@@ -1329,7 +1330,7 @@ describe('DataLayer', () => {
 
 			const [popped1, updateResponse1] = dataLayer.popSeriesData(series, 1);
 			expect(popped1).to.have.length(1);
-			expect(updateResponse1.series.get(series)?.data).to.have.length(5);
+			expect(updateResponse1.series.get(series)?.data.toArray()).to.have.length(5);
 			expect(updateResponse1.timeScale.baseIndex).to.equal(4);
 			expect(popped1[0].time).to.deep.equal({ timestamp: 6000 });
 			expect(popped1[0].value[0]).to.equal(91.04); // open
@@ -1339,14 +1340,14 @@ describe('DataLayer', () => {
 
 			const [popped2, updateResponse2] = dataLayer.popSeriesData(series, 2);
 			expect(popped2).to.have.length(2);
-			expect(updateResponse2.series.get(series)?.data).to.have.length(3);
+			expect(updateResponse2.series.get(series)?.data.toArray()).to.have.length(3);
 			expect(updateResponse2.timeScale.baseIndex).to.equal(2);
 			expect(popped2[0].time).to.deep.equal({ timestamp: 5000 });
 			expect(popped2[1].time).to.deep.equal({ timestamp: 4000 });
 
 			const [popped3, updateResponse3] = dataLayer.popSeriesData(series, 10);
 			expect(popped3).to.have.length(3);
-			expect(updateResponse3.series.get(series)?.data).to.have.length(0);
+			expect(updateResponse3.series.get(series)?.data.toArray()).to.have.length(0);
 			expect(updateResponse3.timeScale.baseIndex).to.equal(0);
 			expect(popped3[0].time).to.deep.equal({ timestamp: 3000 });
 			expect(popped3[1].time).to.deep.equal({ timestamp: 2000 });
@@ -1354,7 +1355,7 @@ describe('DataLayer', () => {
 
 			const [popped4, updateResponse4] = dataLayer.popSeriesData(series, 1);
 			expect(popped4).to.have.length(0);
-			expect(updateResponse4.series.get(series)?.data).to.have.length(0);
+			expect(updateResponse4.series.get(series)?.data.toArray()).to.have.length(0);
 			expect(updateResponse4.timeScale.baseIndex).to.equal(0);
 
 			const [popped5, updateResponse5] = dataLayer.popSeriesData(series, 0);
@@ -1389,7 +1390,6 @@ describe('DataLayer', () => {
 			const points1 = updateResponse1.timeScale.points as InternalTimeScalePoint[];
 			expect(points1[0].time).to.deep.equal({ timestamp: 1000 });
 			expect(points1[1].time).to.deep.equal({ timestamp: 2000 });
-			expect(points1[1].pointData.mapping.size).to.equal(1);
 			expect(points1[2].time).to.deep.equal({ timestamp: 3000 });
 
 			const [popped2, updateResponse2] = dataLayer.popSeriesData(series1, 1);

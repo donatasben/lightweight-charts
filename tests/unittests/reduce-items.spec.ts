@@ -3,12 +3,16 @@ import { expect } from 'chai';
 import { describe, it } from 'node:test';
 
 import { Coordinate } from '../../src/model/coordinate';
+import { PlotRow } from '../../src/model/plot-data';
+import { ObjectPlotRows } from '../../src/model/plot-rows';
 import { PricedValue } from '../../src/model/price-scale';
-import { reduceCandlestickItems, reduceHistogramItems, reduceLineItems } from '../../src/model/series/reduce-items';
+import { createLineItems, reduceCandlestickItems, reduceHistogramItems } from '../../src/model/series/reduce-items';
 import { TimedValue, TimePointIndex } from '../../src/model/time-data';
 import { CandlestickItem } from '../../src/renderers/candlesticks-renderer';
+import { LineStrokeItem } from '../../src/renderers/line-renderer';
 
-const line = (time: number, lineColor: string): TimedValue & { lineColor: string } => ({ time: time as TimePointIndex, x: 0 as Coordinate, lineColor });
+const line = (index: number, color: string): PlotRow => ({ index, value: [0, 0, 0, 0], color }) as unknown as PlotRow;
+const reduceLineItems = (rows: PlotRow[], barsPerItem: number): LineStrokeItem[] => createLineItems(new ObjectPlotRows(rows), 0, rows.length, barsPerItem, 'blue');
 const column = (price: number, time: number): TimedValue & PricedValue => ({ time: time as TimePointIndex, price: price as PricedValue['price'], x: 0 as Coordinate, y: 0 as Coordinate });
 const times = (items: readonly { time: number }[]): number[] => items.map((item: { time: number }) => item.time);
 const candle = (time: number, open: number, high: number, low: number, close: number): CandlestickItem =>

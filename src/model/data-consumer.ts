@@ -236,8 +236,30 @@ export interface SeriesDataItemTypeMap<HorzScaleItem = Time> {
 	Custom: CustomData<HorzScaleItem> | CustomSeriesWhitespaceData<HorzScaleItem>;
 }
 
+/**
+ * Series data as packed columns, for {@link ISeriesApi.setPackedData}.
+ */
+export interface PackedSeriesData {
+	/**
+	 * Times of the points as numbers (UTC timestamps on a time based chart), earlier first.
+	 */
+	time: Float64Array;
+
+	/**
+	 * One value per time (line, area, baseline, histogram) or four: open, high, low, close (bars, candlesticks).
+	 * The series reads this very array, so it must not be changed afterwards.
+	 */
+	values: Float64Array;
+
+	/**
+	 * Colour per point, `undefined` = the colour of the series.
+	 */
+	colors?: (string | undefined)[];
+}
+
 export interface DataUpdatesConsumer<TSeriesType extends SeriesType, HorzScaleItem = Time> {
 	applyNewData(series: Series<TSeriesType>, data: SeriesDataItemTypeMap<HorzScaleItem>[TSeriesType][]): void;
+	applyPackedData(series: Series<TSeriesType>, data: PackedSeriesData): void;
 	updateData(series: Series<TSeriesType>, data: SeriesDataItemTypeMap<HorzScaleItem>[TSeriesType], historicalUpdate: boolean): void;
 	popData(series: Series<TSeriesType>, count: number): SeriesPlotRow<TSeriesType>[];
 }

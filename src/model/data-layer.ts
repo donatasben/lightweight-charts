@@ -1,12 +1,12 @@
 /// <reference types="_build-time-constants" />
 
-import { lowerBound } from '../helpers/algorithms';
-import { ensureDefined } from '../helpers/assertions';
 import { Mutable } from '../helpers/mutable';
 
-import { SeriesDataItemTypeMap } from './data-consumer';
+import { PackedSeriesData, SeriesDataItemTypeMap } from './data-consumer';
 import { getSeriesPlotRowCreator, isSeriesPlotRow, WhitespacePlotRow } from './get-series-plot-row-creator';
-import { IHorzScaleBehavior, InternalHorzScaleItem, InternalHorzScaleItemKey } from './ihorz-scale-behavior';
+import { IHorzScaleBehavior, InternalHorzScaleItem } from './ihorz-scale-behavior';
+import { PlotRow, PlotRowValueIndex } from './plot-data';
+import { lowerBoundOfNumbers, PackedPlotRows, PlotRowExtras, PlotRowsSource } from './plot-rows';
 import { Series, SeriesUpdateInfo } from './series';
 import { SeriesPlotRow } from './series-data';
 import { SeriesType } from './series-options';
@@ -39,7 +39,7 @@ export interface SeriesChanges {
 	/**
 	 * Data to be merged into series' plot list
 	 */
-	data: readonly SeriesPlotRow<SeriesType>[];
+	data: PlotRowsSource<SeriesPlotRow<SeriesType>>;
 	/**
 	 * Additional info about this change
 	 */
@@ -58,65 +58,42 @@ export interface DataUpdateResponse {
 	timeScale: TimeScaleChanges;
 }
 
-interface TimePointData {
-	index: TimePointIndex;
-	timePoint: InternalHorzScaleItem;
-	// the setSeriesData pass that last wrote a row here (see deleteStale)
-	stamp?: number;
+export type InternalTimeScalePoint = Mutable<TimeScalePoint>;
 
-	// actually the type of the value should be related to the series' type (generic type)
-	// here, in data layer all data for us is "mutable" by default, but to the chart we provide "readonly" data, to avoid modifying it
-	mapping: Map<Series<SeriesType>, Mutable<SeriesPlotRow<SeriesType> | WhitespacePlotRow>>;
+/**
+ * One series of the chart. A time point is held by its rows and by its blanks (whitespace items: a place in time without a value).
+ */
+interface StoredSeries {
+	rows: PackedPlotRows<SeriesPlotRow<SeriesType>>;
+	// indexes of the time points where the series has a whitespace item, in order
+	blanks: number[];
+	// null = everything was popped
+	lastTime: InternalHorzScaleItem | null;
 }
 
-export interface InternalTimeScalePoint extends Mutable<TimeScalePoint> {
-	pointData: TimePointData;
+/**
+ * New data of a series, one entry per item, before the items have their indexes.
+ */
+interface SeriesColumns {
+	// time scale keys of the items, in order
+	keys: ArrayLike<number>;
+	// one or four values per row; whitespace items have no row
+	values: Float64Array;
+	valuesBorrowed: boolean;
+	extras: (PlotRowExtras | undefined)[] | null;
+	// which items are whitespace, null = none
+	blank: boolean[] | null;
+	timeAt: (item: number) => InternalHorzScaleItem;
+	originalTimeAt: (item: number) => unknown;
 }
 
-function createEmptyTimePointData(timePoint: InternalHorzScaleItem): TimePointData {
-	return { index: 0 as TimePointIndex, mapping: new Map(), timePoint };
+function valuesPerRow(seriesType: SeriesType): 1 | 4 {
+	return seriesType === 'Line' || seriesType === 'Histogram' || seriesType === 'Area' || seriesType === 'Baseline' ? 1 : 4;
 }
 
-interface SeriesRowsFirstAndLastTime {
-	firstTime: InternalHorzScaleItemKey;
-	lastTime: InternalHorzScaleItemKey;
-}
-
-function seriesRowsFirstAndLastTime<TSeriesType extends SeriesType, HorzScaleItem>(seriesRows: SeriesPlotRow<TSeriesType>[] | undefined, bh: IHorzScaleBehavior<HorzScaleItem>): SeriesRowsFirstAndLastTime | undefined {
-	if (seriesRows === undefined || seriesRows.length === 0) {
-		return undefined;
-	}
-
-	return {
-		firstTime: bh.key(seriesRows[0].time),
-		lastTime: bh.key(seriesRows[seriesRows.length - 1].time),
-	};
-}
-
-function seriesUpdateInfo<TSeriesType extends SeriesType, HorzScaleItem>(seriesRows: SeriesPlotRow<TSeriesType>[] | undefined, prevSeriesRows: SeriesPlotRow<TSeriesType>[] | undefined, bh: IHorzScaleBehavior<HorzScaleItem>): SeriesUpdateInfo | undefined {
-	const firstAndLastTime = seriesRowsFirstAndLastTime(seriesRows, bh);
-	const prevFirstAndLastTime = seriesRowsFirstAndLastTime(prevSeriesRows, bh);
-	if (firstAndLastTime !== undefined && prevFirstAndLastTime !== undefined) {
-		return {
-			historicalUpdate: false,
-			lastBarUpdatedOrNewBarsAddedToTheRight:
-				firstAndLastTime.lastTime >= prevFirstAndLastTime.lastTime &&
-				firstAndLastTime.firstTime >= prevFirstAndLastTime.firstTime,
-		};
-	}
-
-	return undefined;
-}
-
-function timeScalePointTime<TSeriesType extends SeriesType, HorzScaleItem>(mergedPointData: Map<Series<TSeriesType>, SeriesPlotRow<TSeriesType> | WhitespacePlotRow>): HorzScaleItem {
-	let result: HorzScaleItem | undefined;
-	mergedPointData.forEach((v: SeriesPlotRow<TSeriesType> | WhitespacePlotRow) => {
-		if (result === undefined) {
-			result = v.originalTime as HorzScaleItem;
-		}
-	});
-
-	return ensureDefined(result);
+function extrasOfRow(row: SeriesPlotRow<SeriesType>): PlotRowExtras | undefined {
+	const { index, time, value, originalTime, ...extras } = row as PlotRow;
+	return Object.keys(extras).length === 0 ? undefined : extras as PlotRowExtras;
 }
 
 function saveOriginalTime<TSeriesType extends SeriesType, HorzScaleItem>(data: SeriesDataItemWithOriginalTime<TSeriesType, HorzScaleItem>): void {
@@ -129,16 +106,20 @@ type SeriesDataItemWithOriginalTime<TSeriesType extends SeriesType, HorzScaleIte
 	originalTime: HorzScaleItem;
 };
 
+/**
+ * Keeps the data of all series on one time scale.
+ *
+ * Everything is packed: a series is a list of time point indexes + a list of values, a time point is one entry in three parallel
+ * lists. No object per series and time point, so a chart with 25 lines pays for its numbers, not for 25 maps and objects per bar.
+ */
 export class DataLayer<HorzScaleItem> {
-	// note that _pointDataByTimePoint and _seriesRowsBySeries shares THE SAME objects in their values between each other
-	// it's just different kind of maps to make usages/perf better
-	private _pointDataByTimePoint: Map<InternalHorzScaleItemKey, TimePointData> = new Map();
-	private _seriesRowsBySeries: Map<Series<SeriesType>, SeriesPlotRow<SeriesType>[]> = new Map();
-	private _seriesLastTimePoint: Map<Series<SeriesType>, InternalHorzScaleItem> = new Map();
-	private _setStamp: number = 0;
+	private _series: Map<Series<SeriesType>, StoredSeries> = new Map();
 
-	// this is kind of "dest" values (in opposite to "source" ones) - we don't need to modify it manually, the only by calling _updateTimeScalePoints or updateSeriesData methods
-	private _sortedTimePoints: readonly InternalTimeScalePoint[] = [];
+	// the time scale, one entry per time point
+	private _points: InternalTimeScalePoint[] = [];
+	private _keys: number[] = [];
+	// how many items of all series sit at the point; it leaves the time scale at 0
+	private _itemCounts: number[] = [];
 
 	private readonly _horzScaleBehavior: IHorzScaleBehavior<HorzScaleItem>;
 
@@ -147,109 +128,18 @@ export class DataLayer<HorzScaleItem> {
 	}
 
 	public destroy(): void {
-		this._pointDataByTimePoint.clear();
-		this._seriesRowsBySeries.clear();
-		this._seriesLastTimePoint.clear();
-		this._sortedTimePoints = [];
+		this._series.clear();
+		this._points = [];
+		this._keys = [];
+		this._itemCounts = [];
 	}
 
 	public setSeriesData<TSeriesType extends SeriesType>(series: Series<TSeriesType>, data: SeriesDataItemTypeMap<HorzScaleItem>[TSeriesType][]): DataUpdateResponse {
-		let needCleanupPoints = this._pointDataByTimePoint.size !== 0;
+		return this._setColumns(series, data.length === 0 ? null : this._columnsOfItems(series, data));
+	}
 
-		let isTimeScaleAffected = false;
-		let deleteStale = false;
-		const stamp = ++this._setStamp;
-
-		// save previous series rows data before it's replaced inside this._setRowsToSeries
-		const prevSeriesRows = this._seriesRowsBySeries.get(series);
-		if (prevSeriesRows !== undefined) {
-			if (this._seriesRowsBySeries.size === 1) {
-				needCleanupPoints = false;
-				isTimeScaleAffected = true;
-
-				// perf optimization - if there is only 1 series, then we can just clear and fill everything from scratch
-				this._pointDataByTimePoint.clear();
-			} else {
-				// perf optimization - actually we have to use this._pointDataByTimePoint for going through here
-				// but as soon as this._sortedTimePoints is just a different form of _pointDataByTimePoint we can use it as well
-				// Old rows are NOT deleted up front: set() below overwrites them in place, and only the points
-				// this series no longer has are deleted after it (deleteStale). Deleting every row and re-adding
-				// it churned a ~series-count-sized Map on every bar: ~35% of a line setData on a deep chart.
-				deleteStale = true;
-			}
-		}
-
-		let seriesRows: (SeriesPlotRow<TSeriesType> | WhitespacePlotRow)[] = [];
-
-		if (data.length !== 0) {
-			const originalTimes = data.map((d: SeriesDataItemTypeMap<HorzScaleItem>[TSeriesType]) => d.time);
-
-			const timeConverter = this._horzScaleBehavior.createConverterToInternalObj(data);
-
-			const createPlotRow = getSeriesPlotRowCreator<TSeriesType, HorzScaleItem>(series.seriesType());
-			const dataToPlotRow = series.customSeriesPlotValuesBuilder();
-			const customWhitespaceChecker = series.customSeriesWhitespaceCheck<HorzScaleItem>();
-
-			seriesRows = data.map((item: SeriesDataItemTypeMap<HorzScaleItem>[TSeriesType], index: number) => {
-				const time = timeConverter(item.time);
-
-				const horzItemKey = this._horzScaleBehavior.key(time);
-
-				let timePointData = this._pointDataByTimePoint.get(horzItemKey);
-				if (timePointData === undefined) {
-					// the indexes will be sync later
-					timePointData = createEmptyTimePointData(time);
-					this._pointDataByTimePoint.set(horzItemKey, timePointData);
-					isTimeScaleAffected = true;
-				}
-
-				const row = createPlotRow(time, timePointData.index, item, originalTimes[index], dataToPlotRow, customWhitespaceChecker);
-				timePointData.mapping.set(series, row);
-				timePointData.stamp = stamp;
-				return row;
-			});
-		}
-
-		if (deleteStale) {
-			for (const point of this._sortedTimePoints) {
-				if (point.pointData.stamp !== stamp) {
-					point.pointData.mapping.delete(series);
-				}
-			}
-		}
-
-		// A point leaves the time scale only when it ends up EMPTY. Upstream flagged every delete as a
-		// time-scale change, so each setData of an existing series re-sorted (and re-sent) all points.
-		if (needCleanupPoints && this._cleanupPointsData()) {
-			isTimeScaleAffected = true;
-		}
-
-		this._setRowsToSeries(series, seriesRows);
-
-		let firstChangedPointIndex = -1;
-		if (isTimeScaleAffected) {
-			// then generate the time scale points
-			// timeWeight will be updates in _updateTimeScalePoints later
-			const newTimeScalePoints: InternalTimeScalePoint[] = [];
-			this._pointDataByTimePoint.forEach((pointData: TimePointData) => {
-				newTimeScalePoints.push({
-					timeWeight: 0 as TickMarkWeightValue,
-					time: pointData.timePoint,
-					pointData,
-					originalTime: timeScalePointTime(pointData.mapping),
-				});
-			});
-
-			newTimeScalePoints.sort((t1: InternalTimeScalePoint, t2: InternalTimeScalePoint) => this._horzScaleBehavior.key(t1.time) - this._horzScaleBehavior.key(t2.time));
-
-			firstChangedPointIndex = this._replaceTimeScalePoints(newTimeScalePoints);
-		}
-
-		return this._getUpdateResponse(
-			series,
-			firstChangedPointIndex,
-			seriesUpdateInfo(this._seriesRowsBySeries.get(series), prevSeriesRows, this._horzScaleBehavior)
-		);
+	public setPackedSeriesData<TSeriesType extends SeriesType>(series: Series<TSeriesType>, data: PackedSeriesData): DataUpdateResponse {
+		return this._setColumns(series, data.time.length === 0 ? null : this._columnsOfPackedData(series, data));
 	}
 
 	public removeSeries(series: Series<SeriesType>): DataUpdateResponse {
@@ -270,50 +160,46 @@ export class DataLayer<HorzScaleItem> {
 		const timeConverter = this._horzScaleBehavior.createConverterToInternalObj([data]);
 
 		const time = timeConverter(data.time);
+		const key = this._horzScaleBehavior.key(time) as number;
 
-		const lastSeriesTime = this._seriesLastTimePoint.get(series);
-		if (!historicalUpdate && lastSeriesTime !== undefined && this._horzScaleBehavior.key(time) < this._horzScaleBehavior.key(lastSeriesTime)) {
+		let stored = this._series.get(series);
+		const lastTime = stored?.lastTime ?? null;
+		const lastKey = lastTime === null ? undefined : this._horzScaleBehavior.key(lastTime) as number;
+		if (!historicalUpdate && lastKey !== undefined && key < lastKey) {
 			// eslint-disable-next-line @typescript-eslint/no-base-to-string
-			throw new Error(`Cannot update oldest data, last time=${lastSeriesTime}, new time=${time}`);
+			throw new Error(`Cannot update oldest data, last time=${lastTime}, new time=${time}`);
 		}
 
-		let pointDataAtTime = this._pointDataByTimePoint.get(this._horzScaleBehavior.key(time));
+		const index = lowerBoundOfNumbers(this._keys, this._keys.length, key) as TimePointIndex;
+		// if there is no point for the new data item, the time scale changes
+		const affectsTimeScale = this._keys[index] !== key;
 
-		if (historicalUpdate && pointDataAtTime === undefined) {
+		if (historicalUpdate && affectsTimeScale) {
 			throw new Error('Cannot update non-existing data point when historicalUpdate is true');
 		}
 
-		// if no point data found for the new data item
-		// that means that we need to update scale
-		const affectsTimeScale = pointDataAtTime === undefined;
-
-		if (pointDataAtTime === undefined) {
-			// the indexes will be sync later
-			pointDataAtTime = createEmptyTimePointData(time);
-			this._pointDataByTimePoint.set(this._horzScaleBehavior.key(time), pointDataAtTime);
+		if (affectsTimeScale) {
+			this._insertPoint(index, key, { timeWeight: 0 as TickMarkWeightValue, time, originalTime: extendedData.originalTime });
 		}
 
-		const createPlotRow = getSeriesPlotRowCreator<SeriesType, HorzScaleItem>(series.seriesType());
-		const dataToPlotRow = series.customSeriesPlotValuesBuilder();
-		const customWhitespaceChecker = series.customSeriesWhitespaceCheck<HorzScaleItem>();
-		const plotRow = createPlotRow(time, pointDataAtTime.index, data, extendedData.originalTime, dataToPlotRow, customWhitespaceChecker);
+		const plotRow = getSeriesPlotRowCreator<SeriesType, HorzScaleItem>(series.seriesType())(
+			time, index, data, extendedData.originalTime, series.customSeriesPlotValuesBuilder(), series.customSeriesWhitespaceCheck<HorzScaleItem>()
+		);
 
 		// For efficient conflation updates, check if this is just updating the last bar
-		const isLastBarUpdate = !historicalUpdate &&
-			!affectsTimeScale &&
-			lastSeriesTime !== undefined &&
-			this._horzScaleBehavior.key(time) === this._horzScaleBehavior.key(lastSeriesTime);
-
-		pointDataAtTime.mapping.set(series, plotRow);
-
-		if (historicalUpdate) {
-			this._updateHistoricalSeriesRow(series, plotRow, pointDataAtTime.index);
-		} else if (isLastBarUpdate && series.isConflationEnabled() && isSeriesPlotRow(plotRow)) {
+		const isLastBarUpdate = !historicalUpdate && !affectsTimeScale && key === lastKey;
+		if (isLastBarUpdate && series.isConflationEnabled() && isSeriesPlotRow(plotRow)) {
 			series.updateLastConflatedChunk(plotRow as SeriesPlotRow<TSeriesType>);
-			this._updateLastSeriesRow(series, plotRow);
-		} else {
-			this._updateLastSeriesRow(series, plotRow);
 		}
+
+		if (stored === undefined) {
+			stored = { rows: this._emptyRows(series), blanks: [], lastTime: time };
+			this._series.set(series, stored);
+		} else if (lastKey === undefined || key > lastKey) {
+			// the last time counts whitespace, and a historical update before it must not move it back
+			stored.lastTime = time;
+		}
+		this._writeItem(stored, index, plotRow);
 
 		const info: SeriesUpdateInfo = {
 			lastBarUpdatedOrNewBarsAddedToTheRight: isSeriesPlotRow(plotRow),
@@ -325,219 +211,347 @@ export class DataLayer<HorzScaleItem> {
 			return this._getUpdateResponse(series, -1, info);
 		}
 
-		const newPoint: InternalTimeScalePoint = {
-			timeWeight: 0 as TickMarkWeightValue,
-			time: pointDataAtTime.timePoint,
-			pointData: pointDataAtTime,
-			originalTime: timeScalePointTime(pointDataAtTime.mapping),
-		};
+		this._horzScaleBehavior.fillWeightsForPoints(this._points, index);
 
-		const insertIndex = lowerBound(this._sortedTimePoints, this._horzScaleBehavior.key(newPoint.time), (a: InternalTimeScalePoint, b: number) => this._horzScaleBehavior.key(a.time) < b);
-
-		// yes, I know that this array is readonly and this change is intended to make it performative
-		// we marked _sortedTimePoints array as readonly to avoid modifying this array anywhere else
-		// but this place is exceptional case due performance reasons, sorry
-		(this._sortedTimePoints as InternalTimeScalePoint[]).splice(insertIndex, 0, newPoint);
-
-		for (let index = insertIndex; index < this._sortedTimePoints.length; ++index) {
-			assignIndexToPointData(this._sortedTimePoints[index].pointData, index as TimePointIndex);
-		}
-
-		this._horzScaleBehavior.fillWeightsForPoints(this._sortedTimePoints, insertIndex);
-
-		return this._getUpdateResponse(series, insertIndex, info);
+		return this._getUpdateResponse(series, index, info);
 	}
 
 	public popSeriesData<TSeriesType extends SeriesType>(series: Series<TSeriesType>, count: number): [SeriesPlotRow<SeriesType>[], DataUpdateResponse] {
-		const seriesData = this._seriesRowsBySeries.get(series);
-		if (seriesData === undefined || count <= 0) {
+		const stored = this._series.get(series);
+		if (stored === undefined || count <= 0) {
 			return [[], this._emptyUpdateResponse()];
 		}
 
-		count = Math.min(count, seriesData.length);
-		const poppedData: SeriesPlotRow<SeriesType>[] = seriesData.splice(-count).reverse();
+		const { rows } = stored;
+		const poppedData: SeriesPlotRow<SeriesType>[] = [];
+		for (count = Math.min(count, rows.length); count > 0; count--) {
+			const lastRow = rows.rowAt(rows.length - 1);
+			rows.remove(rows.length - 1);
+			poppedData.push(lastRow);
 
-		if (seriesData.length === 0) {
-			this._seriesLastTimePoint.delete(series);
-		} else {
-			this._seriesLastTimePoint.set(series, seriesData[seriesData.length - 1].time);
-		}
-
-		for (const data of poppedData) {
-			const pointData = this._pointDataByTimePoint.get(this._horzScaleBehavior.key(data.time));
-
-			if (!pointData) {
-				continue;
-			}
-
-			pointData.mapping.delete(series);
-
-			if (pointData.mapping.size !== 0) {
-				continue;
-			}
-
-			// No remaining data at this timepoint therefore we need to remove the internal
-			// timescale point and update the indices.
-			this._pointDataByTimePoint.delete(this._horzScaleBehavior.key(pointData.timePoint));
-
-			(this._sortedTimePoints as InternalTimeScalePoint[]).splice(pointData.index, 1);
-
-			for (let index = pointData.index; index < this._sortedTimePoints.length; ++index) {
-				assignIndexToPointData(this._sortedTimePoints[index].pointData, index);
+			if (--this._itemCounts[lastRow.index] === 0) {
+				this._removePoint(lastRow.index);
 			}
 		}
+
+		stored.lastTime = rows.length === 0 ? null : rows.rowAt(rows.length - 1).time;
 
 		const info: SeriesUpdateInfo = {
 			historicalUpdate: false,
 			lastBarUpdatedOrNewBarsAddedToTheRight: false,
 		};
 
-		return [poppedData, this._getUpdateResponse(series, this._sortedTimePoints.length - 1, info)];
+		return [poppedData, this._getUpdateResponse(series, this._points.length - 1, info)];
 	}
 
-	private _updateLastSeriesRow(series: Series<SeriesType>, plotRow: SeriesPlotRow<SeriesType> | WhitespacePlotRow): void {
-		let seriesData = this._seriesRowsBySeries.get(series);
-		if (seriesData === undefined) {
-			seriesData = [];
-			this._seriesRowsBySeries.set(series, seriesData);
-		}
+	private _emptyRows(series: Series<SeriesType>): StoredSeries['rows'] {
+		return new PackedPlotRows<SeriesPlotRow<SeriesType>>(() => this._points, valuesPerRow(series.seriesType()));
+	}
 
-		const lastSeriesRow = seriesData.length !== 0 ? seriesData[seriesData.length - 1] : null;
+	private _columnsOfItems<TSeriesType extends SeriesType>(series: Series<TSeriesType>, data: SeriesDataItemTypeMap<HorzScaleItem>[TSeriesType][]): SeriesColumns {
+		const originalTimes = data.map((item: SeriesDataItemTypeMap<HorzScaleItem>[TSeriesType]) => item.time);
+		const timeConverter = this._horzScaleBehavior.createConverterToInternalObj(data);
+		const createPlotRow = getSeriesPlotRowCreator<TSeriesType, HorzScaleItem>(series.seriesType());
+		const dataToPlotRow = series.customSeriesPlotValuesBuilder();
+		const customWhitespaceChecker = series.customSeriesWhitespaceCheck<HorzScaleItem>();
 
-		if (lastSeriesRow === null || this._horzScaleBehavior.key(plotRow.time) > this._horzScaleBehavior.key(lastSeriesRow.time)) {
-			if (isSeriesPlotRow(plotRow)) {
-				seriesData.push(plotRow);
+		const perRow = valuesPerRow(series.seriesType());
+		const keys = new Float64Array(data.length);
+		const values = new Float64Array(data.length * perRow);
+		let extras: SeriesColumns['extras'] = null;
+		let blank: boolean[] | null = null;
+		let rowCount = 0;
+
+		for (let item = 0; item < data.length; item++) {
+			const time = timeConverter(data[item].time);
+			keys[item] = this._horzScaleBehavior.key(time) as number;
+			const row = createPlotRow(time, 0 as TimePointIndex, data[item], originalTimes[item], dataToPlotRow, customWhitespaceChecker);
+			if (!isSeriesPlotRow(row)) {
+				blank = blank ?? new Array<boolean>(data.length).fill(false);
+				blank[item] = true;
+				continue;
 			}
-		} else {
-			if (isSeriesPlotRow(plotRow)) {
-				seriesData[seriesData.length - 1] = plotRow;
+			if (perRow === 1) {
+				values[rowCount] = row.value[PlotRowValueIndex.Close];
 			} else {
-				seriesData.splice(-1, 1);
+				values.set(row.value, rowCount * 4);
 			}
+			const rowExtras = extrasOfRow(row);
+			if (rowExtras !== undefined) {
+				extras = extras ?? new Array<PlotRowExtras | undefined>(data.length).fill(undefined);
+				extras[rowCount] = rowExtras;
+			}
+			rowCount++;
 		}
 
-		this._seriesLastTimePoint.set(series, plotRow.time);
+		return {
+			keys,
+			values,
+			valuesBorrowed: false,
+			extras,
+			blank,
+			timeAt: (item: number) => timeConverter(data[item].time),
+			originalTimeAt: (item: number) => originalTimes[item],
+		};
 	}
 
-	private _updateHistoricalSeriesRow(series: Series<SeriesType>, plotRow: SeriesPlotRow<SeriesType> | WhitespacePlotRow, pointDataIndex: number): void {
-		let seriesData = this._seriesRowsBySeries.get(series);
-		if (seriesData === undefined) {
-			seriesData = [];
-			this._seriesRowsBySeries.set(series, seriesData);
+	private _columnsOfPackedData(series: Series<SeriesType>, data: PackedSeriesData): SeriesColumns {
+		const perRow = valuesPerRow(series.seriesType());
+		if (data.values.length !== data.time.length * perRow) {
+			throw new Error(`Packed data of a ${series.seriesType()} series needs ${perRow} value(s) per time`);
 		}
-		// binary search for the first row at or after the point index
-		const index = lowerBound(seriesData, pointDataIndex, (row: SeriesPlotRow<SeriesType>, currentIndex: number): boolean =>
-			row.index < currentIndex
-		);
-		// the series has no row at this time point when it holds a whitespace item there,
-		// or when the time point exists only because another series has a bar at it
-		const rowExists = index < seriesData.length && seriesData[index].index === pointDataIndex;
-
-		// the last time counts whitespace (as in setData and the last-row path), so it only moves
-		// forward here: a bar inserted before trailing whitespace must not move it back
-		const lastTime = this._seriesLastTimePoint.get(series);
-		if (lastTime === undefined || this._horzScaleBehavior.key(plotRow.time) > this._horzScaleBehavior.key(lastTime)) {
-			this._seriesLastTimePoint.set(series, plotRow.time);
+		const timeAt = (item: number) => this._horzScaleBehavior.convertHorzItemToInternal(data.time[item] as unknown as HorzScaleItem);
+		if (this._horzScaleBehavior.key(timeAt(0)) as number !== data.time[0]) {
+			throw new Error('Packed data needs a horizontal scale with plain numbers');
 		}
-
-		if (isSeriesPlotRow(plotRow)) {
-			if (rowExists) {
-				seriesData[index] = plotRow;
-			} else {
-				// insert instead of overwriting the next row
-				seriesData.splice(index, 0, plotRow);
+		// one object per colour, not per point
+		const extrasByColor = new Map<string, PlotRowExtras>();
+		const extras = data.colors === undefined ? null : data.colors.map((color: string | undefined) => {
+			if (color === undefined) {
+				return undefined;
 			}
-		} else if (rowExists) {
-			seriesData.splice(index, 1);
-		}
+			let colorExtras = extrasByColor.get(color);
+			if (colorExtras === undefined) {
+				colorExtras = { color };
+				extrasByColor.set(color, colorExtras);
+			}
+			return colorExtras;
+		});
+
+		return {
+			keys: data.time,
+			values: data.values,
+			valuesBorrowed: true,
+			extras,
+			blank: null,
+			timeAt,
+			originalTimeAt: (item: number) => data.time[item],
+		};
 	}
 
-	private _setRowsToSeries(series: Series<SeriesType>, seriesRows: (SeriesPlotRow<SeriesType> | WhitespacePlotRow)[]): void {
-		if (seriesRows.length !== 0) {
-			this._seriesRowsBySeries.set(series, seriesRows.filter(isSeriesPlotRow));
-			this._seriesLastTimePoint.set(series, seriesRows[seriesRows.length - 1].time);
-		} else {
-			this._seriesRowsBySeries.delete(series);
-			this._seriesLastTimePoint.delete(series);
+	private _setColumns(series: Series<SeriesType>, columns: SeriesColumns | null): DataUpdateResponse {
+		const previous = this._series.get(series);
+		const previousTimes = previous === undefined ? undefined : this._firstAndLastKey(previous);
+		if (previous !== undefined) {
+			this._countItems(previous, -1);
+			this._series.delete(series);
 		}
+
+		let firstChangedPointIndex = -1;
+		if (columns === null) {
+			if (previous !== undefined && this._hasDeadPoint(previous)) {
+				firstChangedPointIndex = this._rebuildPoints(null, new Int32Array(0));
+			}
+			return this._getUpdateResponse(series, firstChangedPointIndex, undefined);
+		}
+
+		const itemIndexes = new Int32Array(columns.keys.length);
+		const allPointsExist = this._findPoints(columns.keys, itemIndexes);
+		if (!allPointsExist || (previous !== undefined && this._hasDeadPoint(previous))) {
+			firstChangedPointIndex = this._rebuildPoints(columns, itemIndexes);
+		}
+
+		const stored = this._storeColumns(series, columns, itemIndexes);
+		const times = this._firstAndLastKey(stored);
+		const info = previousTimes === undefined || times === undefined ? undefined : {
+			historicalUpdate: false,
+			lastBarUpdatedOrNewBarsAddedToTheRight: times.last >= previousTimes.last && times.first >= previousTimes.first,
+		};
+
+		return this._getUpdateResponse(series, firstChangedPointIndex, info);
 	}
 
-	private _cleanupPointsData(): boolean {
-		let removed = false;
-		// let's treat all current points as "potentially removed"
-		// we could create an array with actually potentially removed points
-		// but most likely this array will be similar to _sortedTimePoints so let's avoid using additional memory
-		// note that we can use _sortedTimePoints here since a point might be removed only it was here previously
-		for (const point of this._sortedTimePoints) {
-			if (point.pointData.mapping.size === 0) {
-				this._pointDataByTimePoint.delete(this._horzScaleBehavior.key(point.time));
-				removed = true;
+	private _storeColumns(series: Series<SeriesType>, columns: SeriesColumns, itemIndexes: Int32Array): StoredSeries {
+		const { blank } = columns;
+		let rowIndexes = itemIndexes;
+		const blanks: number[] = [];
+		if (blank !== null) {
+			const rowIndexList: number[] = [];
+			for (let item = 0; item < itemIndexes.length; item++) {
+				(blank[item] ? blanks : rowIndexList).push(itemIndexes[item]);
 			}
+			rowIndexes = Int32Array.from(rowIndexList);
 		}
-		return removed;
+
+		const stored: StoredSeries = {
+			rows: new PackedPlotRows<SeriesPlotRow<SeriesType>>(
+				() => this._points, valuesPerRow(series.seriesType()), rowIndexes, columns.values, columns.extras, columns.valuesBorrowed
+			),
+			blanks,
+			lastTime: this._points[itemIndexes[itemIndexes.length - 1]].time,
+		};
+		this._series.set(series, stored);
+		return stored;
 	}
 
 	/**
-	 * Sets new time scale and make indexes valid for all series
-	 *
-	 * @returns The index of the first changed point or `-1` if there is no change.
+	 * Look the keys up on the time scale (both are in order) and count the items that found their point.
 	 */
-	private _replaceTimeScalePoints(newTimePoints: InternalTimeScalePoint[]): number {
-		let firstChangedPointIndex = -1;
-
-		// search the first different point and "syncing" time weight by the way
-		for (let index = 0; index < this._sortedTimePoints.length && index < newTimePoints.length; ++index) {
-			const oldPoint = this._sortedTimePoints[index];
-			const newPoint = newTimePoints[index];
-			if (this._horzScaleBehavior.key(oldPoint.time) !== this._horzScaleBehavior.key(newPoint.time)) {
-				firstChangedPointIndex = index;
-				break;
+	private _findPoints(keys: ArrayLike<number>, itemIndexes: Int32Array): boolean {
+		let allFound = true;
+		let index = lowerBoundOfNumbers(this._keys, this._keys.length, keys[0]);
+		for (let item = 0; item < keys.length; item++) {
+			while (index < this._keys.length && this._keys[index] < keys[item]) {
+				index++;
 			}
+			if (this._keys[index] === keys[item]) {
+				itemIndexes[item] = index;
+				this._itemCounts[index]++;
+			} else {
+				allFound = false;
+			}
+		}
+		return allFound;
+	}
 
-			// re-assign point's time weight for points if time is the same (and all prior times was the same)
-			newPoint.timeWeight = oldPoint.timeWeight;
+	/**
+	 * Drop the points nobody uses, add the ones `columns` brings, and give every item its new index.
+	 *
+	 * @returns The index of the first changed point.
+	 */
+	// eslint-disable-next-line complexity
+	private _rebuildPoints(columns: SeriesColumns | null, itemIndexes: Int32Array): number {
+		const oldKeys = this._keys;
+		const newIndexes = new Int32Array(oldKeys.length);
+		const keys: number[] = [];
+		const points: InternalTimeScalePoint[] = [];
+		const itemCounts: number[] = [];
+		const itemKeys = columns === null ? [] : columns.keys;
+		let item = 0;
 
-			assignIndexToPointData(newPoint.pointData, index as TimePointIndex);
+		for (let oldIndex = 0; oldIndex <= oldKeys.length; oldIndex++) {
+			const oldKey = oldIndex < oldKeys.length ? oldKeys[oldIndex] : Infinity;
+			while (columns !== null && item < itemKeys.length && itemKeys[item] < oldKey) {
+				const key = itemKeys[item];
+				points.push({ timeWeight: 0 as TickMarkWeightValue, time: columns.timeAt(item), originalTime: columns.originalTimeAt(item) });
+				keys.push(key);
+				const firstItem = item;
+				while (item < itemKeys.length && itemKeys[item] === key) {
+					itemIndexes[item++] = keys.length - 1;
+				}
+				itemCounts.push(item - firstItem);
+			}
+			if (oldIndex < oldKeys.length && this._itemCounts[oldIndex] !== 0) {
+				while (item < itemKeys.length && itemKeys[item] === oldKey) {
+					itemIndexes[item++] = keys.length;
+				}
+				newIndexes[oldIndex] = keys.length;
+				keys.push(oldKey);
+				points.push(this._points[oldIndex]);
+				itemCounts.push(this._itemCounts[oldIndex]);
+			}
 		}
 
-		if (firstChangedPointIndex === -1 && this._sortedTimePoints.length !== newTimePoints.length) {
-			// the common part of the prev and the new points are the same
-			// so the first changed point is the next after the common part
-			firstChangedPointIndex = Math.min(this._sortedTimePoints.length, newTimePoints.length);
+		let firstChanged = 0;
+		while (firstChanged < keys.length && firstChanged < oldKeys.length && keys[firstChanged] === oldKeys[firstChanged]) {
+			firstChanged++;
+		}
+		for (let index = firstChanged; index < points.length; index++) {
+			points[index].timeWeight = 0 as TickMarkWeightValue;
 		}
 
-		if (firstChangedPointIndex === -1) {
-			// Times and length are unchanged, but the point objects may be new
-			// (the single-series setData path rebuilds the map from scratch).
-			this._sortedTimePoints = newTimePoints;
-			return -1;
+		this._keys = keys;
+		this._points = points;
+		this._itemCounts = itemCounts;
+		this._series.forEach((stored: StoredSeries) => {
+			stored.rows.reindex(newIndexes);
+			stored.blanks = stored.blanks.map((index: number) => newIndexes[index]);
+		});
+		this._horzScaleBehavior.fillWeightsForPoints(points, firstChanged);
+
+		return firstChanged;
+	}
+
+	private _countItems(stored: StoredSeries, by: 1 | -1): void {
+		for (let position = 0; position < stored.rows.length; position++) {
+			this._itemCounts[stored.rows.indexAt(position)] += by;
+		}
+		for (const index of stored.blanks) {
+			this._itemCounts[index] += by;
+		}
+	}
+
+	private _hasDeadPoint(removed: StoredSeries): boolean {
+		for (let position = 0; position < removed.rows.length; position++) {
+			if (this._itemCounts[removed.rows.indexAt(position)] === 0) {
+				return true;
+			}
+		}
+		return removed.blanks.some((index: number) => this._itemCounts[index] === 0);
+	}
+
+	/**
+	 * Put a row or a whitespace item at a time point, instead of whatever the series has there.
+	 */
+	private _writeItem(stored: StoredSeries, index: TimePointIndex, plotRow: SeriesPlotRow<SeriesType> | WhitespacePlotRow): void {
+		const { rows, blanks } = stored;
+		const position = rows.positionOf(index);
+		const rowExists = position < rows.length && rows.indexAt(position) === index;
+		const blankPosition = lowerBoundOfNumbers(blanks, blanks.length, index);
+		const blankExists = blanks[blankPosition] === index;
+
+		if (!rowExists && !blankExists) {
+			this._itemCounts[index]++;
 		}
 
-		// if time scale points are changed that means that we need to make full update to all series (with clearing points)
-		// but first we need to synchronize indexes and re-fill time weights
-		for (let index = firstChangedPointIndex; index < newTimePoints.length; ++index) {
-			assignIndexToPointData(newTimePoints[index].pointData, index as TimePointIndex);
+		if (isSeriesPlotRow(plotRow)) {
+			if (blankExists) {
+				blanks.splice(blankPosition, 1);
+			}
+			if (rowExists) {
+				rows.set(position, plotRow.value, extrasOfRow(plotRow));
+			} else {
+				rows.insert(position, index, plotRow.value, extrasOfRow(plotRow));
+			}
+		} else {
+			if (rowExists) {
+				rows.remove(position);
+			}
+			if (!blankExists) {
+				blanks.splice(blankPosition, 0, index);
+			}
 		}
+	}
 
-		// re-fill time weights for point after the first changed one
-		this._horzScaleBehavior.fillWeightsForPoints(newTimePoints, firstChangedPointIndex);
+	private _insertPoint(index: TimePointIndex, key: number, point: InternalTimeScalePoint): void {
+		const isLast = index === this._points.length;
+		this._points.splice(index, 0, point);
+		this._keys.splice(index, 0, key);
+		this._itemCounts.splice(index, 0, 0);
+		if (!isLast) {
+			this._shiftIndexes(index, 1);
+		}
+	}
 
-		this._sortedTimePoints = newTimePoints;
+	private _removePoint(index: TimePointIndex): void {
+		this._points.splice(index, 1);
+		this._keys.splice(index, 1);
+		this._itemCounts.splice(index, 1);
+		this._shiftIndexes(index, -1);
+	}
 
-		return firstChangedPointIndex;
+	private _shiftIndexes(from: TimePointIndex, by: 1 | -1): void {
+		this._series.forEach((stored: StoredSeries) => {
+			stored.rows.shiftIndexes(from, by);
+			stored.blanks = stored.blanks.map((index: number) => index >= from ? index + by : index);
+		});
+	}
+
+	private _firstAndLastKey({ rows }: StoredSeries): { first: number; last: number } | undefined {
+		return rows.length === 0 ? undefined : { first: this._keys[rows.indexAt(0)], last: this._keys[rows.indexAt(rows.length - 1)] };
 	}
 
 	private _getBaseIndex(): TimePointIndex | null {
-		if (this._seriesRowsBySeries.size === 0) {
+		if (this._series.size === 0) {
 			// if we have no data then 'reset' the base index to null
 			return null;
 		}
 
 		let baseIndex = 0 as TimePointIndex;
 
-		this._seriesRowsBySeries.forEach((data: SeriesPlotRow<SeriesType>[]) => {
-			if (data.length !== 0) {
-				baseIndex = Math.max(baseIndex, data[data.length - 1].index) as TimePointIndex;
+		this._series.forEach(({ rows }: StoredSeries) => {
+			if (rows.length !== 0) {
+				baseIndex = Math.max(baseIndex, rows.indexAt(rows.length - 1)) as TimePointIndex;
 			}
 		});
 
@@ -546,33 +560,20 @@ export class DataLayer<HorzScaleItem> {
 
 	private _getUpdateResponse(updatedSeries: Series<SeriesType>, firstChangedPointIndex: number, info?: SeriesUpdateInfo): DataUpdateResponse {
 		const dataUpdateResponse: DataUpdateResponse = this._emptyUpdateResponse();
+		// a series that was set to [] (or removed) has nothing stored any more
+		const updated = this._series.get(updatedSeries);
 
 		if (firstChangedPointIndex !== -1) {
-			// TODO: it's possible to make perf improvements by checking what series has data after firstChangedPointIndex
-			// but let's skip for now
-			this._seriesRowsBySeries.forEach((data: SeriesPlotRow<SeriesType>[], s: Series<SeriesType>) => {
-				dataUpdateResponse.series.set(
-					s,
-					{
-						data,
-						info: s === updatedSeries ? info : undefined,
-					}
-				);
+			this._series.forEach((stored: StoredSeries, series: Series<SeriesType>) => {
+				dataUpdateResponse.series.set(series, { data: stored.rows, info: stored === updated ? info : undefined });
 			});
 
-			// if the series data was set to [] it will have already been removed from _seriesRowBySeries
-			// meaning the forEach above won't add the series to the data update response
-			// so we handle that case here
-			if (!this._seriesRowsBySeries.has(updatedSeries)) {
-				dataUpdateResponse.series.set(updatedSeries, { data: [], info });
-			}
-
-			dataUpdateResponse.timeScale.points = this._sortedTimePoints;
+			dataUpdateResponse.timeScale.points = this._points;
 			dataUpdateResponse.timeScale.firstChangedPointIndex = firstChangedPointIndex as TimePointIndex;
-		} else {
-			const seriesData = this._seriesRowsBySeries.get(updatedSeries);
-			// if no seriesData found that means that we just removed the series
-			dataUpdateResponse.series.set(updatedSeries, { data: seriesData || [], info });
+		}
+
+		if (updated === undefined || firstChangedPointIndex === -1) {
+			dataUpdateResponse.series.set(updatedSeries, { data: updated?.rows ?? this._emptyRows(updatedSeries), info });
 		}
 
 		return dataUpdateResponse;
@@ -586,14 +587,4 @@ export class DataLayer<HorzScaleItem> {
 			},
 		};
 	}
-}
-
-function assignIndexToPointData<HorzScaleItem>(pointData: TimePointData, index: TimePointIndex): void {
-	// first, nevertheless update index of point data ("make it valid")
-	pointData.index = index;
-
-	// and then we need to sync indexes for all series
-	pointData.mapping.forEach((seriesRow: Mutable<SeriesPlotRow<SeriesType> | WhitespacePlotRow>) => {
-		seriesRow.index = index;
-	});
 }
